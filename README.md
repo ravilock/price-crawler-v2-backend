@@ -10,3 +10,5 @@ docker build --target worker -t price-crawler-worker-scaffold .
 ```
 
 The commands do not yet provide HTTP routes, persistence, authentication, scheduling or crawling.
+
+Shared database setup and cross-repository instructions are maintained in the [coordination repository](https://github.com/ravilock/price-crawler-spec-v2). Pull requests run formatting, vet and build checks; remote workflow results are available in this repository's GitHub Actions once published. OpenAPI validation is deferred until an API contract exists.
