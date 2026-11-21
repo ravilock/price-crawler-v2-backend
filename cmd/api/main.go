@@ -1,5 +1,162 @@
 package main
 
-import "fmt"
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
 
-func main() { fmt.Println("Price Crawler API scaffold") }
+	"github.com/ravilock/price-crawler-v2-backend/internal/httpapi"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+const databaseName = "price_crawler"
+
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "-healthcheck" {
+		client := http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Get("http://127.0.0.1:8080/readyz")
+		if err != nil {
+			os.Exit(1)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			os.Exit(1)
+		}
+		return
+	}
+
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx, logger); err != nil {
+		logger.Error("API stopped", "reason", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, logger *slog.Logger) error {
+	mongoURI, user := os.Getenv("MONGO_URI"), os.Getenv("MONGO_APP_USERNAME")
+	password, err := os.ReadFile(os.Getenv("MONGO_APP_PASSWORD_FILE"))
+	if err != nil || mongoURI == "" || user == "" || strings.TrimRight(string(password), "\n") == "" {
+		return errors.New("MongoDB application configuration is incomplete")
+	}
+	dbClient, err := mongo.Connect(options.Client().ApplyURI(mongoURI).
+		SetAuth(options.Credential{AuthSource: databaseName, Username: user, Password: strings.TrimRight(string(password), "\n")}).
+		SetConnectTimeout(3 * time.Second).SetServerSelectionTimeout(3 * time.Second).SetTimeout(4 * time.Second))
+	if err != nil {
+		return errors.New("MongoDB application configuration is invalid")
+	}
+	defer func() {
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = dbClient.Disconnect(shutdown)
+	}()
+
+	issuer := os.Getenv("OIDC_ISSUER")
+	internalRealm := os.Getenv("OIDC_INTERNAL_REALM_URL")
+	if !validRealmURL(issuer) || !validRealmURL(internalRealm) || strings.TrimSpace(os.Getenv("OIDC_AUDIENCE")) == "" {
+		return errors.New("OIDC realm or audience configuration is invalid")
+	}
+	identityClient := &http.Client{
+		Timeout:       3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	database := dbClient.Database(databaseName)
+	probe := func(ctx context.Context) error {
+		required := []string{"user_profiles", "product_identities", "monitorings"}
+		names, err := database.ListCollectionNames(ctx, bson.D{{Key: "name", Value: bson.D{{Key: "$in", Value: required}}}},
+			options.ListCollections().SetAuthorizedCollections(true))
+		if err != nil || len(names) != len(required) {
+			return errors.New("MongoDB account or required collections unavailable")
+		}
+		return checkIdentity(ctx, identityClient, issuer, internalRealm)
+	}
+	server := &http.Server{
+		Addr: ":8080", Handler: httpapi.New(probe, logger),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.ListenAndServe() }()
+	select {
+	case err := <-done:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return errors.New("HTTP listener failed")
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return server.Shutdown(shutdown)
+	}
+}
+
+func validRealmURL(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
+		u.User == nil && u.RawQuery == "" && u.Fragment == "" && strings.HasPrefix(u.Path, "/realms/") &&
+		strings.Count(u.Path, "/") == 2 && !strings.HasSuffix(u.Path, "/")
+}
+
+func checkIdentity(ctx context.Context, client *http.Client, issuer, internalRealm string) error {
+	const keysPath = "/protocol/openid-connect/certs"
+	var discovery struct {
+		Issuer string `json:"issuer"`
+		JWKS   string `json:"jwks_uri"`
+	}
+	if err := fetchJSON(ctx, client, internalRealm+"/.well-known/openid-configuration", &discovery); err != nil ||
+		discovery.Issuer != issuer || discovery.JWKS != issuer+keysPath {
+		return errors.New("OIDC discovery unavailable or configuration differs")
+	}
+	var jwks struct {
+		Keys []struct {
+			ID  string `json:"kid"`
+			Use string `json:"use"`
+			Alg string `json:"alg"`
+			Kty string `json:"kty"`
+			N   string `json:"n"`
+			E   string `json:"e"`
+		} `json:"keys"`
+	}
+	if err := fetchJSON(ctx, client, internalRealm+keysPath, &jwks); err != nil {
+		return errors.New("OIDC signing keys unavailable")
+	}
+	for _, key := range jwks.Keys {
+		modulus, nErr := base64.RawURLEncoding.DecodeString(key.N)
+		exponent, eErr := base64.RawURLEncoding.DecodeString(key.E)
+		if key.ID != "" && key.Kty == "RSA" && key.Use == "sig" && key.Alg == "RS256" &&
+			nErr == nil && eErr == nil && len(modulus) >= 256 && len(exponent) > 0 {
+			return nil
+		}
+	}
+	return errors.New("OIDC has no usable RS256 signing key")
+}
+
+func fetchJSON(ctx context.Context, client *http.Client, endpoint string, target any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("identity HTTP status %d", resp.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(target)
+}
