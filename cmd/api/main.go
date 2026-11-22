@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +16,8 @@ import (
 	"time"
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/httpapi"
+	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
+	"github.com/ravilock/price-crawler-v2-backend/internal/profile"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -67,13 +68,15 @@ func run(ctx context.Context, logger *slog.Logger) error {
 
 	issuer := os.Getenv("OIDC_ISSUER")
 	internalRealm := os.Getenv("OIDC_INTERNAL_REALM_URL")
-	if !validRealmURL(issuer) || !validRealmURL(internalRealm) || strings.TrimSpace(os.Getenv("OIDC_AUDIENCE")) == "" {
+	audience := os.Getenv("OIDC_AUDIENCE")
+	if !validRealmURL(issuer) || !validRealmURL(internalRealm) || strings.TrimSpace(audience) == "" {
 		return errors.New("OIDC realm or audience configuration is invalid")
 	}
 	identityClient := &http.Client{
 		Timeout:       3 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	verifier := identity.NewVerifier(identityClient, issuer, audience, internalRealm+identity.JWKSPath)
 	database := dbClient.Database(databaseName)
 	probe := func(ctx context.Context) error {
 		required := []string{"user_profiles", "product_identities", "monitorings"}
@@ -82,10 +85,15 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		if err != nil || len(names) != len(required) {
 			return errors.New("MongoDB account or required collections unavailable")
 		}
-		return checkIdentity(ctx, identityClient, issuer, internalRealm)
+		if err := checkDiscovery(ctx, identityClient, issuer, internalRealm); err != nil {
+			return err
+		}
+		return verifier.CheckKeys(ctx)
 	}
+	router := httpapi.New(probe, logger)
+	httpapi.RegisterProfileEndpoints(router, verifier.Verify, profile.NewStore(database), logger)
 	server := &http.Server{
-		Addr: ":8080", Handler: httpapi.New(probe, logger),
+		Addr: ":8080", Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
 	}
@@ -111,38 +119,16 @@ func validRealmURL(value string) bool {
 		strings.Count(u.Path, "/") == 2 && !strings.HasSuffix(u.Path, "/")
 }
 
-func checkIdentity(ctx context.Context, client *http.Client, issuer, internalRealm string) error {
-	const keysPath = "/protocol/openid-connect/certs"
+func checkDiscovery(ctx context.Context, client *http.Client, issuer, internalRealm string) error {
 	var discovery struct {
 		Issuer string `json:"issuer"`
 		JWKS   string `json:"jwks_uri"`
 	}
 	if err := fetchJSON(ctx, client, internalRealm+"/.well-known/openid-configuration", &discovery); err != nil ||
-		discovery.Issuer != issuer || discovery.JWKS != issuer+keysPath {
+		discovery.Issuer != issuer || discovery.JWKS != issuer+identity.JWKSPath {
 		return errors.New("OIDC discovery unavailable or configuration differs")
 	}
-	var jwks struct {
-		Keys []struct {
-			ID  string `json:"kid"`
-			Use string `json:"use"`
-			Alg string `json:"alg"`
-			Kty string `json:"kty"`
-			N   string `json:"n"`
-			E   string `json:"e"`
-		} `json:"keys"`
-	}
-	if err := fetchJSON(ctx, client, internalRealm+keysPath, &jwks); err != nil {
-		return errors.New("OIDC signing keys unavailable")
-	}
-	for _, key := range jwks.Keys {
-		modulus, nErr := base64.RawURLEncoding.DecodeString(key.N)
-		exponent, eErr := base64.RawURLEncoding.DecodeString(key.E)
-		if key.ID != "" && key.Kty == "RSA" && key.Use == "sig" && key.Alg == "RS256" &&
-			nErr == nil && eErr == nil && len(modulus) >= 256 && len(exponent) > 0 {
-			return nil
-		}
-	}
-	return errors.New("OIDC has no usable RS256 signing key")
+	return nil
 }
 
 func fetchJSON(ctx context.Context, client *http.Client, endpoint string, target any) error {
