@@ -9,7 +9,6 @@ import (
 	"io"
 	"math/big"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 
@@ -79,18 +78,8 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Claims, error) {
 		Subject: claims.Subject,
 		Name:    claims.Name,
 		Email:   claims.Email,
-		Roles:   projectRoles(claims.ResourceAccess[v.audience].Roles),
+		Roles:   claims.ResourceAccess[v.audience].Roles,
 	}, nil
-}
-
-func projectRoles(grants []string) []string {
-	roles := make([]string, 0, 4)
-	for _, role := range []string{"end_user", "entrepreneur", "manager", "admin"} {
-		if slices.Contains(grants, role) {
-			roles = append(roles, role)
-		}
-	}
-	return roles
 }
 
 func (v *Verifier) CheckKeys(ctx context.Context) error {

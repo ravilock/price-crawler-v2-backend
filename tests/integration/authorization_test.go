@@ -1,0 +1,134 @@
+//go:build integration
+
+package integration
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+func TestLiveProfileAuthorization(t *testing.T) {
+	kc := newKeycloakFixture(t)
+	endpoint := loopbackURL(t, "API_URL").JoinPath("api", "v1", "me").String()
+	for _, header := range []string{"", "Bearer malformed-token"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, endpoint, nil)
+		require.NoError(t, err)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		resp, err := kc.client.Do(req)
+		require.NoError(t, err)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		require.NoError(t, err)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		require.Equal(t, "Bearer", resp.Header.Get("WWW-Authenticate"))
+		require.True(t, json.Valid(body), "expected a JSON denial")
+		var denial map[string]string
+		require.True(t, json.Unmarshal(body, &denial) == nil, "expected safe denial fields")
+		require.Equal(t, map[string]string{"code": "http_401", "message": "Unauthorized"}, denial)
+	}
+
+	token := kc.adminToken(t)
+	adminURL := kc.issuer.ResolveReference(&url.URL{Path: "/admin/realms/" + path.Base(kc.issuer.Path)})
+	var clients []struct{ ID string }
+	clientURL := adminURL.JoinPath("clients")
+	clientURL.RawQuery = url.Values{"clientId": {"price-crawler-api"}}.Encode()
+	kc.adminRequest(t, token, http.MethodGet, clientURL, nil, &clients)
+	require.Len(t, clients, 1)
+	require.NotEmpty(t, clients[0].ID)
+	apiClient := adminURL.JoinPath("clients", clients[0].ID)
+
+	var defaultRole fixtureRole
+	kc.adminRequest(t, token, http.MethodGet, adminURL.JoinPath("roles", "default-roles-price-crawler"), nil, &defaultRole)
+	require.NotEmpty(t, defaultRole.ID)
+
+	owners := make(map[string]bool)
+	for _, role := range []string{"end_user", "entrepreneur", "manager", "admin"} {
+		t.Run(role, func(t *testing.T) {
+			user := kc.provisionUser(t)
+			if role != "end_user" {
+				mappings := adminURL.JoinPath("users", user.subject, "role-mappings")
+				kc.adminRequest(t, token, http.MethodDelete, mappings.JoinPath("realm"), []fixtureRole{defaultRole}, nil)
+				kc.grantAppRole(t, token, apiClient, mappings, role)
+			}
+			got, err := requestProfile(t.Context(), kc.client, endpoint, kc.signIn(t, user))
+			require.NoError(t, err)
+			_, err = bson.ObjectIDFromHex(got.ID)
+			require.NoError(t, err)
+			require.False(t, owners[got.ID], "fixture users must have distinct profiles")
+			owners[got.ID] = true
+			require.Equal(t, "Profile Fixture", got.Name)
+			require.True(t, got.Email == user.email, "profile email should match the signed-in fixture")
+			require.Equal(t, []string{role}, got.Roles)
+		})
+	}
+
+	t.Run("promotion with fresh sign-in", func(t *testing.T) {
+		user := kc.provisionUser(t)
+		beforeToken := kc.signIn(t, user)
+		before, err := requestProfile(t.Context(), kc.client, endpoint, beforeToken)
+		require.NoError(t, err)
+		require.Equal(t, []string{"end_user"}, before.Roles)
+
+		mappings := adminURL.JoinPath("users", user.subject, "role-mappings")
+		kc.grantAppRole(t, token, apiClient, mappings, "entrepreneur")
+
+		oldSession, err := requestProfile(t.Context(), kc.client, endpoint, beforeToken)
+		require.NoError(t, err)
+		require.Equal(t, []string{"end_user"}, oldSession.Roles)
+		after, err := requestProfile(t.Context(), kc.client, endpoint, kc.signIn(t, user))
+		require.NoError(t, err)
+		require.Equal(t, before.ID, after.ID)
+		require.Equal(t, []string{"end_user", "entrepreneur"}, after.Roles)
+	})
+}
+
+type fixtureRole struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (kc keycloakFixture) grantAppRole(t *testing.T, token string, apiClient, mappings *url.URL, name string) {
+	t.Helper()
+	var role fixtureRole
+	kc.adminRequest(t, token, http.MethodGet, apiClient.JoinPath("roles", name), nil, &role)
+	require.NotEmpty(t, role.ID)
+	require.Equal(t, name, role.Name)
+	kc.adminRequest(t, token, http.MethodPost, mappings.JoinPath("clients", path.Base(apiClient.Path)), []fixtureRole{role}, nil)
+}
+
+func (kc keycloakFixture) adminRequest(t *testing.T, token, method string, endpoint *url.URL, payload, result any) {
+	t.Helper()
+	require.True(t, sameOrigin(endpoint, kc.issuer), "fixture admin calls must stay on the Keycloak origin")
+	var body io.Reader
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		require.True(t, err == nil, "cannot encode the Keycloak fixture admin request")
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, endpoint.String(), body)
+	require.True(t, err == nil, "cannot construct Keycloak fixture admin request")
+	req.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := kc.client.Do(req)
+	require.True(t, err == nil, "Keycloak fixture admin request failed")
+	defer func() { _ = resp.Body.Close() }()
+	if result == nil {
+		require.Equal(t, http.StatusNoContent, resp.StatusCode, "change fixture role mapping")
+		return
+	}
+	require.Equal(t, http.StatusOK, resp.StatusCode, "read fixture roles or client")
+	require.True(t, json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(result) == nil,
+		"cannot decode Keycloak fixture admin response")
+}

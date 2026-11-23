@@ -38,6 +38,7 @@ func TestProfileContract(t *testing.T) {
 		{name: "wrong scheme", header: "Basic fixture", status: 401},
 		{name: "invalid token", header: "Bearer invalid", status: 401},
 		{name: "no project role", header: "Bearer valid", subject: "subject", displayName: "Current Name", email: "current@example.test", status: 403},
+		{name: "unknown client role", header: "Bearer valid", subject: "subject", displayName: "Current Name", email: "current@example.test", roles: []string{"unknown"}, status: 403},
 		{name: "blank subject", header: "Bearer valid", subject: " ", displayName: "Current Name", email: "current@example.test", roles: []string{"end_user"}, status: 403},
 		{name: "missing name", header: "Bearer valid", subject: "subject", email: "current@example.test", roles: []string{"end_user"}, status: 403},
 		{name: "missing email", header: "Bearer valid", subject: "subject", displayName: "Current Name", roles: []string{"end_user"}, status: 403},

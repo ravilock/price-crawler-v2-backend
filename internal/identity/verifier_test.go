@@ -70,7 +70,7 @@ func TestVerifierUsesTrustedRealmKeys(t *testing.T) {
 		}
 		require.NoError(t, err)
 		require.Equal(t, Claims{
-			Subject: "stable-id", Name: "Fixture Name", Email: "fixture@example.test", Roles: []string{"end_user", "manager"},
+			Subject: "stable-id", Name: "Fixture Name", Email: "fixture@example.test", Roles: []string{"unapproved", "manager", "end_user", "manager"},
 		}, got)
 	}
 	first := sign("first", jwt.SigningMethodRS256, firstKey)
@@ -92,6 +92,20 @@ func TestVerifierUsesTrustedRealmKeys(t *testing.T) {
 	keyset = []signingJWK{testJWK("second", &secondKey.PublicKey)}
 	verify(second, true)
 	verify(first, false)
+
+	for _, invalid := range []struct {
+		claim string
+		value any
+	}{
+		{"exp", time.Now().Add(-time.Minute).Unix()},
+		{"iss", "http://other.test/realms/price-crawler"},
+		{"aud", []string{"account", "different-api"}},
+	} {
+		original := claims[invalid.claim]
+		claims[invalid.claim] = invalid.value
+		verify(sign("second", jwt.SigningMethodRS256, secondKey), false)
+		claims[invalid.claim] = original
+	}
 
 	claims["nbf"] = time.Now().Add(time.Minute).Unix()
 	verify(sign("second", jwt.SigningMethodRS256, secondKey), false)

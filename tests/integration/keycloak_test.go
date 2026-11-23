@@ -70,7 +70,7 @@ func newKeycloakFixture(t *testing.T) keycloakFixture {
 	}
 }
 
-func (kc keycloakFixture) provisionUser(t *testing.T) fixtureUser {
+func (kc keycloakFixture) adminToken(t *testing.T) string {
 	t.Helper()
 	file := requiredSetting(t, "KEYCLOAK_ADMIN_FILE")
 	info, err := os.Stat(file)
@@ -90,6 +90,12 @@ func (kc keycloakFixture) provisionUser(t *testing.T) fixtureUser {
 		"username": {admin.Username}, "password": {admin.Password},
 	})
 	require.NoError(t, err, "Keycloak fixture administrator sign-in")
+	return token
+}
+
+func (kc keycloakFixture) provisionUser(t *testing.T) fixtureUser {
+	t.Helper()
+	token := kc.adminToken(t)
 
 	user := fixtureUser{email: "profile-" + strings.ToLower(randomURLValue(t, 16)) + "@example.test", password: randomURLValue(t, 32)}
 	body, err := json.Marshal(map[string]any{
