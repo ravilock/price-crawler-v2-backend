@@ -1,0 +1,21 @@
+package httpapi
+
+import (
+	"log/slog"
+
+	"github.com/labstack/echo/v5"
+	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
+	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/handlers"
+)
+
+func RegisterMonitoringEndpoints(server *echo.Echo, verify identity.VerifyAccessToken, profiles identity.ProfileStore, handler *handlers.MonitoringHandler, logger *slog.Logger) {
+	authenticate := identity.AuthenticateToken(verify)
+	authorize := identity.AuthorizeProfile(profiles, logger, "entrepreneur")
+
+	server.GET("/api/v1/monitoring-products", handler.Products, authenticate, authorize)
+	server.GET("/api/v1/monitorings", handler.List, authenticate, authorize)
+	server.POST("/api/v1/monitorings", handler.Create, authenticate, authorize)
+	server.GET("/api/v1/monitorings/:id", handler.Detail, authenticate, authorize)
+	server.PATCH("/api/v1/monitorings/:id", handler.ToggleActive, authenticate, authorize)
+	server.DELETE("/api/v1/monitorings/:id", handler.Delete, authenticate, authorize)
+}

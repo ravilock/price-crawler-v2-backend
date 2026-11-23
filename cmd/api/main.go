@@ -17,6 +17,9 @@ import (
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/httpapi"
 	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
+	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/handlers"
+	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/repositories"
+	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/services"
 	"github.com/ravilock/price-crawler-v2-backend/internal/profile"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -91,7 +94,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return verifier.CheckKeys(ctx)
 	}
 	router := httpapi.New(probe, logger)
-	httpapi.RegisterProfileEndpoints(router, verifier.Verify, profile.NewStore(database), logger)
+	profiles := profile.NewStore(database)
+	httpapi.RegisterProfileEndpoints(router, verifier.Verify, profiles, logger)
+	monitoringService := services.New(repositories.NewStore(database))
+	monitoringHandler := handlers.NewMonitoringHandler(monitoringService, logger)
+	httpapi.RegisterMonitoringEndpoints(router, verifier.Verify, profiles, monitoringHandler, logger)
 	server := &http.Server{
 		Addr: ":8080", Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,

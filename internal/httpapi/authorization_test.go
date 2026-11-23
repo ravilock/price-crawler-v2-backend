@@ -21,42 +21,40 @@ func TestEntrepreneurAuthorization(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	server := New(nil, logger)
 	provisions := 0
-	auth := authorization{
-		verify: func(_ context.Context, token string) (identity.Claims, error) {
-			claims := identity.Claims{Subject: "first", Name: "Private name", Email: "private@example.test"}
-			switch token {
-			case "consumer":
-				claims.Roles = []string{"end_user"}
-			case "manager", "admin":
-				claims.Roles = []string{token}
-			case "promoted":
-				claims.Roles = []string{"entrepreneur", "end_user", "unknown", "entrepreneur"}
-			case "second-owner":
-				claims.Subject = "second"
-				claims.Roles = []string{"entrepreneur"}
-			default:
-				return identity.Claims{}, errors.New("private verifier detail")
-			}
-			return claims, nil
-		},
-		profiles: profileStoreFunc(func(_ context.Context, subject, _, _ string) (profile.Profile, error) {
-			provisions++
-			switch subject {
-			case "first":
-				return profile.Profile{ID: firstOwner}, nil
-			case "second":
-				return profile.Profile{ID: secondOwner}, nil
-			default:
-				t.Fatalf("store received an unverified subject")
-				return profile.Profile{}, nil
-			}
-		}),
-		logger: logger,
+	verify := func(_ context.Context, token string) (identity.Claims, error) {
+		claims := identity.Claims{Subject: "first", Name: "Private name", Email: "private@example.test"}
+		switch token {
+		case "consumer":
+			claims.Roles = []string{"end_user"}
+		case "manager", "admin":
+			claims.Roles = []string{token}
+		case "promoted":
+			claims.Roles = []string{"entrepreneur", "end_user", "unknown", "entrepreneur"}
+		case "second-owner":
+			claims.Subject = "second"
+			claims.Roles = []string{"entrepreneur"}
+		default:
+			return identity.Claims{}, errors.New("private verifier detail")
+		}
+		return claims, nil
 	}
+	profiles := profileStoreFunc(func(_ context.Context, subject, _, _ string) (profile.Profile, error) {
+		provisions++
+		switch subject {
+		case "first":
+			return profile.Profile{ID: firstOwner}, nil
+		case "second":
+			return profile.Profile{ID: secondOwner}, nil
+		default:
+			t.Fatalf("store received an unverified subject")
+			return profile.Profile{}, nil
+		}
+	})
 	server.GET("/test/owner", func(c *echo.Context) error {
-		caller := authorizedCaller(c)
-		return c.JSON(http.StatusOK, map[string]any{"owner": caller.profile.ID.Hex(), "roles": caller.roles})
-	}, auth.requireRole("entrepreneur"))
+		caller, ok := identity.FromContext(c)
+		require.True(t, ok)
+		return c.JSON(http.StatusOK, map[string]any{"owner": caller.Profile.ID.Hex(), "roles": caller.Claims.Roles})
+	}, identity.AuthenticateToken(verify), identity.AuthorizeProfile(profiles, logger, "entrepreneur"))
 
 	for _, tc := range []struct {
 		name     string

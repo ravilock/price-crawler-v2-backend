@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v5"
+	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
 )
 
 type profileResponse struct {
@@ -14,12 +15,17 @@ type profileResponse struct {
 	Roles []string `json:"roles"`
 }
 
-func RegisterProfileEndpoints(server *echo.Echo, verify verifyAccessToken, profiles profileStore, logger *slog.Logger) {
-	auth := authorization{verify: verify, profiles: profiles, logger: logger}
-	server.GET("/api/v1/me", func(c *echo.Context) error {
-		caller := authorizedCaller(c)
-		return c.JSON(http.StatusOK, profileResponse{
-			ID: caller.profile.ID.Hex(), Name: caller.profile.Name, Email: caller.profile.Email, Roles: caller.roles,
-		})
-	}, auth.requireRole(""))
+func RegisterProfileEndpoints(server *echo.Echo, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	server.GET("/api/v1/me", getProfile,
+		identity.AuthenticateToken(verify), identity.AuthorizeProfile(profiles, logger, ""))
+}
+
+func getProfile(c *echo.Context) error {
+	caller, ok := identity.FromContext(c)
+	if !ok {
+		return echo.ErrUnauthorized
+	}
+	return c.JSON(http.StatusOK, profileResponse{
+		ID: caller.Profile.ID.Hex(), Name: caller.Profile.Name, Email: caller.Profile.Email, Roles: caller.Claims.Roles,
+	})
 }

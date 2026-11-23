@@ -37,29 +37,13 @@ func TestLiveProfileAuthorization(t *testing.T) {
 		require.Equal(t, map[string]string{"code": "http_401", "message": "Unauthorized"}, denial)
 	}
 
-	token := kc.adminToken(t)
-	adminURL := kc.issuer.ResolveReference(&url.URL{Path: "/admin/realms/" + path.Base(kc.issuer.Path)})
-	var clients []struct{ ID string }
-	clientURL := adminURL.JoinPath("clients")
-	clientURL.RawQuery = url.Values{"clientId": {"price-crawler-api"}}.Encode()
-	kc.adminRequest(t, token, http.MethodGet, clientURL, nil, &clients)
-	require.Len(t, clients, 1)
-	require.NotEmpty(t, clients[0].ID)
-	apiClient := adminURL.JoinPath("clients", clients[0].ID)
-
-	var defaultRole fixtureRole
-	kc.adminRequest(t, token, http.MethodGet, adminURL.JoinPath("roles", "default-roles-price-crawler"), nil, &defaultRole)
-	require.NotEmpty(t, defaultRole.ID)
+	roles := kc.appRoles(t)
 
 	owners := make(map[string]bool)
 	for _, role := range []string{"end_user", "entrepreneur", "manager", "admin"} {
 		t.Run(role, func(t *testing.T) {
 			user := kc.provisionUser(t)
-			if role != "end_user" {
-				mappings := adminURL.JoinPath("users", user.subject, "role-mappings")
-				kc.adminRequest(t, token, http.MethodDelete, mappings.JoinPath("realm"), []fixtureRole{defaultRole}, nil)
-				kc.grantAppRole(t, token, apiClient, mappings, role)
-			}
+			roles.assignOnly(t, user, role)
 			got, err := requestProfile(t.Context(), kc.client, endpoint, kc.signIn(t, user))
 			require.NoError(t, err)
 			_, err = bson.ObjectIDFromHex(got.ID)
@@ -79,8 +63,7 @@ func TestLiveProfileAuthorization(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"end_user"}, before.Roles)
 
-		mappings := adminURL.JoinPath("users", user.subject, "role-mappings")
-		kc.grantAppRole(t, token, apiClient, mappings, "entrepreneur")
+		kc.grantAppRole(t, roles.token, roles.apiClient, roles.mappings(user), "entrepreneur")
 
 		oldSession, err := requestProfile(t.Context(), kc.client, endpoint, beforeToken)
 		require.NoError(t, err)
@@ -90,6 +73,46 @@ func TestLiveProfileAuthorization(t *testing.T) {
 		require.Equal(t, before.ID, after.ID)
 		require.Equal(t, []string{"end_user", "entrepreneur"}, after.Roles)
 	})
+}
+
+type appRoleFixture struct {
+	kc                  keycloakFixture
+	token               string
+	adminURL, apiClient *url.URL
+	defaultRole         fixtureRole
+}
+
+func (kc keycloakFixture) appRoles(t *testing.T) appRoleFixture {
+	t.Helper()
+	token := kc.adminToken(t)
+	adminURL := kc.issuer.ResolveReference(&url.URL{Path: "/admin/realms/" + path.Base(kc.issuer.Path)})
+	var clients []struct{ ID string }
+	clientURL := adminURL.JoinPath("clients")
+	clientURL.RawQuery = url.Values{"clientId": {"price-crawler-api"}}.Encode()
+	kc.adminRequest(t, token, http.MethodGet, clientURL, nil, &clients)
+	require.Len(t, clients, 1)
+	require.NotEmpty(t, clients[0].ID)
+	apiClient := adminURL.JoinPath("clients", clients[0].ID)
+
+	var defaultRole fixtureRole
+	kc.adminRequest(t, token, http.MethodGet, adminURL.JoinPath("roles", "default-roles-price-crawler"), nil, &defaultRole)
+	require.NotEmpty(t, defaultRole.ID)
+
+	return appRoleFixture{kc: kc, token: token, adminURL: adminURL, apiClient: apiClient, defaultRole: defaultRole}
+}
+
+func (f appRoleFixture) mappings(user fixtureUser) *url.URL {
+	return f.adminURL.JoinPath("users", user.subject, "role-mappings")
+}
+
+func (f appRoleFixture) assignOnly(t *testing.T, user fixtureUser, role string) {
+	t.Helper()
+	if role == "end_user" {
+		return
+	}
+	mappings := f.mappings(user)
+	f.kc.adminRequest(t, f.token, http.MethodDelete, mappings.JoinPath("realm"), []fixtureRole{f.defaultRole}, nil)
+	f.kc.grantAppRole(t, f.token, f.apiClient, mappings, role)
 }
 
 type fixtureRole struct {

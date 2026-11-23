@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/go-playground/validator/v10"
 	"github.com/labstack/echo/v5"
 )
 
@@ -17,7 +18,7 @@ type errorResponse struct {
 }
 
 func New(probe func(context.Context) error, logger *slog.Logger) *echo.Echo {
-	server := echo.NewWithConfig(echo.Config{Logger: logger})
+	server := echo.NewWithConfig(echo.Config{Logger: logger, Validator: requestValidator{validate: validator.New()}})
 	server.HTTPErrorHandler = func(c *echo.Context, err error) {
 		status := http.StatusInternalServerError
 		var httpErr echo.HTTPStatusCoder
