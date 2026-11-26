@@ -34,6 +34,16 @@ func NewMonitoringHandler(service monitoringService, logger *slog.Logger) *Monit
 	return &MonitoringHandler{service: service, logger: logger}
 }
 
+// @Summary List available products
+// @Description Returns canonical products sorted by title and ID.
+// @Accept json
+// @Produce json
+// @Description Requires the entrepreneur role and scopes monitorings to the authenticated owner.
+// @Security BearerAuth
+// @Header 401 {string} WWW-Authenticate "Bearer"
+// @Success 200 {array} responses.Product
+// @Failure 401,403,500,503 {object} map[string]string
+// @Router /api/v1/monitoring-products [get]
 func (h *MonitoringHandler) Products(c *echo.Context) error {
 	products, err := h.service.Products(c.Request().Context())
 	if err != nil {
@@ -42,6 +52,16 @@ func (h *MonitoringHandler) Products(c *echo.Context) error {
 	return c.JSON(http.StatusOK, assemblers.AssembleProductsResponse(products))
 }
 
+// @Summary List personal monitorings
+// @Description Returns owner records including inactive ones, newest first.
+// @Accept json
+// @Produce json
+// @Description Requires the entrepreneur role and scopes monitorings to the authenticated owner.
+// @Security BearerAuth
+// @Header 401 {string} WWW-Authenticate "Bearer"
+// @Success 200 {array} responses.Monitoring
+// @Failure 401,403,500,503 {object} map[string]string
+// @Router /api/v1/monitorings [get]
 func (h *MonitoringHandler) List(c *echo.Context) error {
 	owner, err := ownerID(c)
 	if err != nil {
@@ -54,6 +74,18 @@ func (h *MonitoringHandler) List(c *echo.Context) error {
 	return c.JSON(http.StatusOK, assemblers.AssembleMonitoringsResponse(records))
 }
 
+// @Summary Create a monitoring
+// @Description Creates an active record for an existing product. Duplicate owner and product pairs return 409.
+// @Accept json
+// @Produce json
+// @Description Requires the entrepreneur role and scopes monitorings to the authenticated owner.
+// @Security BearerAuth
+// @Header 401 {string} WWW-Authenticate "Bearer"
+// @Param body body requests.CreateMonitoring true "Product to monitor"
+// @Header 201 {string} Location "Monitoring detail path"
+// @Success 201 {object} responses.Monitoring
+// @Failure 400,401,403,404,409,500,503 {object} map[string]string
+// @Router /api/v1/monitorings [post]
 func (h *MonitoringHandler) Create(c *echo.Context) error {
 	owner, err := ownerID(c)
 	if err != nil {
@@ -77,6 +109,17 @@ func (h *MonitoringHandler) Create(c *echo.Context) error {
 	return c.JSON(http.StatusCreated, assemblers.AssembleMonitoringResponse(record))
 }
 
+// @Summary Read a monitoring
+// @Description Returns 404 for an absent or inaccessible record.
+// @Accept json
+// @Produce json
+// @Description Requires the entrepreneur role and scopes monitorings to the authenticated owner.
+// @Security BearerAuth
+// @Header 401 {string} WWW-Authenticate "Bearer"
+// @Param id path string true "Monitoring ID"
+// @Success 200 {object} responses.Monitoring
+// @Failure 400,401,403,404,500,503 {object} map[string]string
+// @Router /api/v1/monitorings/{id} [get]
 func (h *MonitoringHandler) Detail(c *echo.Context) error {
 	owner, err := ownerID(c)
 	if err != nil {
@@ -93,6 +136,18 @@ func (h *MonitoringHandler) Detail(c *echo.Context) error {
 	return c.JSON(http.StatusOK, assemblers.AssembleMonitoringResponse(record))
 }
 
+// @Summary Change monitoring activation
+// @Description Changes only the active state. Absent or inaccessible records return 404.
+// @Accept json
+// @Produce json
+// @Description Requires the entrepreneur role and scopes monitorings to the authenticated owner.
+// @Security BearerAuth
+// @Header 401 {string} WWW-Authenticate "Bearer"
+// @Param id path string true "Monitoring ID"
+// @Param body body requests.ToggleActive true "Activation state"
+// @Success 200 {object} responses.Monitoring
+// @Failure 400,401,403,404,500,503 {object} map[string]string
+// @Router /api/v1/monitorings/{id} [patch]
 func (h *MonitoringHandler) ToggleActive(c *echo.Context) error {
 	owner, err := ownerID(c)
 	if err != nil {
@@ -114,6 +169,17 @@ func (h *MonitoringHandler) ToggleActive(c *echo.Context) error {
 	return c.JSON(http.StatusOK, assemblers.AssembleMonitoringResponse(record))
 }
 
+// @Summary Delete a monitoring
+// @Description Deletes the owner record, leaving the shared product intact.
+// @Accept json
+// @Produce json
+// @Description Requires the entrepreneur role and scopes monitorings to the authenticated owner.
+// @Security BearerAuth
+// @Header 401 {string} WWW-Authenticate "Bearer"
+// @Param id path string true "Monitoring ID"
+// @Success 204 "Deleted"
+// @Failure 400,401,403,404,500,503 {object} map[string]string
+// @Router /api/v1/monitorings/{id} [delete]
 func (h *MonitoringHandler) Delete(c *echo.Context) error {
 	owner, err := ownerID(c)
 	if err != nil {

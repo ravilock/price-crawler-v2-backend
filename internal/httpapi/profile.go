@@ -20,6 +20,13 @@ func RegisterProfileEndpoints(server *echo.Echo, verify identity.VerifyAccessTok
 		identity.AuthenticateToken(verify), identity.AuthorizeProfile(profiles, logger, ""))
 }
 
+// @Summary Read the authenticated profile
+// @Produce json
+// @Security BearerAuth
+// @Header 401 {string} WWW-Authenticate "Bearer"
+// @Success 200 {object} profileResponse
+// @Failure 401,403,500,503 {object} errorResponse
+// @Router /api/v1/me [get]
 func getProfile(c *echo.Context) error {
 	caller, ok := identity.FromContext(c)
 	if !ok {

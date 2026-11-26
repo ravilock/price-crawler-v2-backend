@@ -28,6 +28,13 @@ import (
 
 const databaseName = "price_crawler"
 
+// @title Price Crawler API
+// @version 1.0
+// @description Local profile and monitoring API.
+// @description Protected routes require Authorization: Bearer followed by an access token.
+// @securityDefinitions.apikey BearerAuth
+// @in header
+// @name Authorization
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "-healthcheck" {
 		client := http.Client{Timeout: 5 * time.Second}

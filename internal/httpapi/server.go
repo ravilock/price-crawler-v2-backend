@@ -17,6 +17,11 @@ type errorResponse struct {
 	Message string `json:"message"`
 }
 
+// @Summary Check readiness
+// @Produce json
+// @Success 200 {object} map[string]string
+// @Failure 503 {object} errorResponse
+// @Router /readyz [get]
 func New(probe func(context.Context) error, logger *slog.Logger) *echo.Echo {
 	server := echo.NewWithConfig(echo.Config{Logger: logger, Validator: requestValidator{validate: validator.New()}})
 	server.HTTPErrorHandler = func(c *echo.Context, err error) {
