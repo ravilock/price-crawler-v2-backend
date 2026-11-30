@@ -58,6 +58,19 @@ func AuthenticateToken(verify VerifyAccessToken) echo.MiddlewareFunc {
 // AuthorizeProfile requires a project role before loading or provisioning a profile.
 // An empty required role allows any project role.
 func AuthorizeProfile(profiles ProfileStore, logger *slog.Logger, required string) echo.MiddlewareFunc {
+	return authorizeProfile(profiles, logger, func(roles []string) bool {
+		return len(roles) > 0 && (required == "" || slices.Contains(roles, required))
+	})
+}
+
+// AuthorizeCatalogProfile requires a manager or admin role.
+func AuthorizeCatalogProfile(profiles ProfileStore, logger *slog.Logger) echo.MiddlewareFunc {
+	return authorizeProfile(profiles, logger, func(roles []string) bool {
+		return slices.Contains(roles, "manager") || slices.Contains(roles, "admin")
+	})
+}
+
+func authorizeProfile(profiles ProfileStore, logger *slog.Logger, allowed func([]string) bool) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			caller, ok := FromContext(c)
@@ -65,8 +78,9 @@ func AuthorizeProfile(profiles ProfileStore, logger *slog.Logger, required strin
 				return unauthorized(c)
 			}
 			claims := caller.Claims
-			if len(claims.Roles) == 0 || (required != "" && !slices.Contains(claims.Roles, required)) ||
-				strings.TrimSpace(claims.Subject) == "" || strings.TrimSpace(claims.Name) == "" ||
+			if !allowed(claims.Roles) ||
+				strings.TrimSpace(claims.Subject) == "" ||
+				strings.TrimSpace(claims.Name) == "" ||
 				strings.TrimSpace(claims.Email) == "" {
 				return echo.ErrForbidden
 			}

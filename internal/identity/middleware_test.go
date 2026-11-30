@@ -2,13 +2,60 @@ package identity
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/labstack/echo/v5"
+	"github.com/ravilock/price-crawler-v2-backend/internal/profile"
 	"github.com/stretchr/testify/require"
 )
+
+type catalogProfileStore struct{ calls int }
+
+func (s *catalogProfileStore) LoadOrCreate(_ context.Context, subject, name, email string) (profile.Profile, error) {
+	s.calls++
+	return profile.Profile{Subject: subject, Name: name, Email: email}, nil
+}
+
+func TestAuthorizeCatalogProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		roles   []string
+		allowed bool
+	}{
+		{"manager", []string{"manager"}, true},
+		{"admin", []string{"admin"}, true},
+		{"entrepreneur", []string{"entrepreneur"}, false},
+		{"end user", []string{"end_user"}, false},
+		{"no role", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &catalogProfileStore{}
+			c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder())
+			c.Set(requestIdentityKey, RequestIdentity{Claims: Claims{Subject: "subject", Name: "Name", Email: "a@example.com", Roles: tc.roles}})
+			called := false
+			err := AuthorizeCatalogProfile(store, slog.New(slog.NewTextHandler(io.Discard, nil)))(func(c *echo.Context) error {
+				called = true
+				caller, ok := FromContext(c)
+				require.True(t, ok)
+				require.Equal(t, "subject", caller.Profile.Subject)
+				return nil
+			})(c)
+			if tc.allowed {
+				require.NoError(t, err)
+				require.True(t, called)
+				require.Equal(t, 1, store.calls)
+			} else {
+				require.ErrorIs(t, err, echo.ErrForbidden)
+				require.False(t, called)
+				require.Zero(t, store.calls)
+			}
+		})
+	}
+}
 
 func TestAuthenticateTokenSetsVerifiedIdentity(t *testing.T) {
 	// Arrange
