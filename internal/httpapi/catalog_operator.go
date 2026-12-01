@@ -28,12 +28,25 @@ type OperatorProducts interface {
 
 type OperatorCollections interface {
 	Collect(context.Context, string, string, bson.ObjectID) (catalog.CollectionResult, error)
+	CollectionStatus(context.Context, string, string) (catalog.CollectionResult, error)
 }
 
 var collectionKeyPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func RegisterOperatorCollections(server *echo.Echo, service OperatorCollections, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
 	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
+	group.GET("/offers/:id/collections/:requestId", func(c *echo.Context) error {
+		result, err := service.CollectionStatus(c.Request().Context(), c.Param("id"), c.Param("requestId"))
+		if err != nil {
+			var issue *catalog.CollectionError
+			if errors.As(err, &issue) {
+				return writeCatalogError(c, issue.Code, nil, "", nil)
+			}
+			return writeCatalogError(c, "temporarily_unavailable", nil, "", nil)
+		}
+		c.Response().Header().Set("Cache-Control", "no-store")
+		return c.JSON(http.StatusOK, result)
+	})
 	group.POST("/offers/:id/collections", func(c *echo.Context) error {
 		keys := c.Request().Header.Values("Idempotency-Key")
 		body, err := io.ReadAll(io.LimitReader(c.Request().Body, 1))

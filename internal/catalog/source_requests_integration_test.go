@@ -339,7 +339,7 @@ func TestControlledCollection(t *testing.T) {
 	require.Equal(t, "source_data_invalid", failureRecord.Code)
 	require.Equal(t, "identity_mismatch", failureRecord.Reason)
 	stale := collectionAttempt{ID: failed.RequestID, OfferID: offerID, SourceID: sourceID, Status: "processing"}
-	recovered, err := service.savedResult(t.Context(), offerID, stale)
+	recovered, err := service.savedResult(t.Context(), offerID, stale, false)
 	require.NoError(t, err)
 	require.Equal(t, "failed", recovered.Status)
 	require.Equal(t, "identity_mismatch", recovered.Reason)

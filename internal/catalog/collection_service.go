@@ -40,11 +40,13 @@ type collectionAttempt struct {
 	RedirectURL string        `bson:"redirect_url"`
 }
 type CollectionService struct {
-	db     *mongo.Database
-	gate   *sourceGate
-	mu     sync.Mutex
-	now    func() time.Time
-	client func(sourceDocument, string) (*http.Client, string, error)
+	db         *mongo.Database
+	gate       *sourceGate
+	mu         sync.Mutex
+	activityMu sync.Mutex
+	recovering map[string]bool
+	now        func() time.Time
+	client     func(sourceDocument, string) (*http.Client, string, error)
 }
 
 func NewCollectionService(db *mongo.Database) *CollectionService {
@@ -52,12 +54,18 @@ func NewCollectionService(db *mongo.Database) *CollectionService {
 }
 
 func (s *CollectionService) active(sourceID, requestID string) bool {
+	s.activityMu.Lock()
+	recovering := s.recovering[requestID]
+	s.activityMu.Unlock()
+	if recovering {
+		return true
+	}
 	s.gate.mu.Lock()
 	defer s.gate.mu.Unlock()
 	return s.gate.active[sourceID] == requestID
 }
 
-func (s *CollectionService) savedResult(ctx context.Context, offerID bson.ObjectID, attempt collectionAttempt) (CollectionResult, error) {
+func (s *CollectionService) savedResult(ctx context.Context, offerID bson.ObjectID, attempt collectionAttempt, recover bool) (CollectionResult, error) {
 	result := CollectionResult{RequestID: attempt.ID, OfferID: offerID.Hex(), Status: attempt.Status, Reason: safeCollectionReason(attempt.Reason)}
 	if !attempt.RetryAt.IsZero() {
 		retry := attempt.RetryAt.UTC()
@@ -79,7 +87,7 @@ func (s *CollectionService) savedResult(ctx context.Context, offerID bson.Object
 	if attempt.Status != "processing" {
 		return result, nil
 	}
-	if s.active(attempt.SourceID, attempt.ID) {
+	if !recover && s.active(attempt.SourceID, attempt.ID) {
 		result.Status = "processing"
 		return result, nil
 	}
@@ -91,7 +99,7 @@ func (s *CollectionService) savedResult(ctx context.Context, offerID bson.Object
 			return CollectionResult{}, err
 		}
 		if latest.Status != "processing" {
-			return s.savedResult(ctx, offerID, latest)
+			return s.savedResult(ctx, offerID, latest, recover)
 		}
 		result.Status = "interrupted"
 		result.Reason = "collection_interrupted"
@@ -99,6 +107,12 @@ func (s *CollectionService) savedResult(ctx context.Context, offerID bson.Object
 	}
 	if err != nil {
 		return CollectionResult{}, err
+	}
+	if !recover {
+		result.Status, result.Reason = "interrupted", "publication_pending"
+		collected := obs.CollectedAt.UTC()
+		result.CollectedAt = &collected
+		return result, nil
 	}
 	decision, err = savePublication(ctx, s.db, attempt.ID, offerID, s.now())
 	if err != nil {
@@ -131,7 +145,12 @@ func (s *CollectionService) resolvePending(ctx context.Context, offerID bson.Obj
 		return err
 	}
 	for _, attempt := range attempts {
-		result, err := s.savedResult(ctx, offerID, attempt)
+		if s.active(attempt.SourceID, attempt.ID) {
+			return &CollectionError{Code: "source_busy"}
+		}
+		s.setRecovering(attempt.ID, true)
+		result, err := s.savedResult(ctx, offerID, attempt, true)
+		s.setRecovering(attempt.ID, false)
 		if err != nil {
 			return err
 		}
@@ -159,11 +178,23 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 	var attempt collectionAttempt
 	err = s.db.Collection("collection_attempts").FindOne(ctx, bson.M{"_id": requestID}).Decode(&attempt)
 	if err == nil {
-		s.mu.Unlock()
 		if attempt.OfferID != offerID {
+			s.mu.Unlock()
 			return result, &CollectionError{Code: "request_key_conflict"}
 		}
-		saved, err := s.savedResult(ctx, offerID, attempt)
+		status, readErr := s.savedResult(ctx, offerID, attempt, false)
+		if readErr != nil {
+			s.mu.Unlock()
+			return result, &CollectionError{Code: "temporarily_unavailable"}
+		}
+		if status.Reason != "publication_pending" {
+			s.mu.Unlock()
+			return status, nil
+		}
+		s.setRecovering(requestID, true)
+		s.mu.Unlock()
+		defer s.setRecovering(requestID, false)
+		saved, err := s.savedResult(ctx, offerID, attempt, true)
 		if err != nil {
 			return result, &CollectionError{Code: "temporarily_unavailable"}
 		}
@@ -274,8 +305,15 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 	_, err = s.db.Collection("collection_attempts").InsertOne(ctx, bson.M{"_id": requestID, "offer_id": offerID, "source_id": source.ID, "actor_id": actorID, "started_at": started, "status": "processing"})
 	s.mu.Unlock()
 	if err != nil {
-		if mongo.IsDuplicateKeyError(err) {
-			return result, &CollectionError{Code: "request_key_conflict"}
+		var savedAttempt collectionAttempt
+		if readErr := s.db.Collection("collection_attempts").FindOne(ctx, bson.M{"_id": requestID}).Decode(&savedAttempt); readErr == nil {
+			if savedAttempt.OfferID != offerID {
+				return result, &CollectionError{Code: "request_key_conflict"}
+			}
+			saved, readErr := s.savedResult(ctx, offerID, savedAttempt, true)
+			if readErr == nil {
+				return saved, nil
+			}
 		}
 		return result, &CollectionError{Code: "temporarily_unavailable"}
 	}

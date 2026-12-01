@@ -28,6 +28,10 @@ func (s collectionStub) Collect(context.Context, string, string, bson.ObjectID) 
 	return s.result, s.err
 }
 
+func (s collectionStub) CollectionStatus(context.Context, string, string) (catalog.CollectionResult, error) {
+	return s.result, s.err
+}
+
 func TestCollectionRoute(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	verify := func(_ context.Context, token string) (identity.Claims, error) {
