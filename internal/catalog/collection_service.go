@@ -207,8 +207,7 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 		}
 		return result, &CollectionError{Code: "temporarily_unavailable"}
 	}
-	// Live sources need a separately approved adapter.
-	if source.Scope != "test" {
+	if source.Scope != "test" && (source.Scope != "live" || source.Host != "www.robocore.net" || source.AdapterVersion != "robocore-v1") {
 		s.mu.Unlock()
 		return result, &CollectionError{Code: "temporarily_unavailable"}
 	}
@@ -341,6 +340,7 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 		if redirectRetry := retryAfterHeader(response.Header, responseReceived); redirectRetry.After(retry) {
 			retry = redirectRetry
 		}
+		retryAt = retry
 		result.RetryAt = &retry
 		failed, failure := fail("source_cooldown", "redirect_wait")
 		if issue, ok := failure.(*CollectionError); ok {
@@ -351,7 +351,12 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 	if response.StatusCode != http.StatusOK {
 		return fail("source_unreachable", "source_unreachable")
 	}
-	observed, err := parseControlledOffer(source, strings.NewReader(string(body)))
+	var observed controlledObservation
+	if source.Scope == "test" {
+		observed, err = parseControlledOffer(source, strings.NewReader(string(body)))
+	} else {
+		observed, err = parseRoboCoreOffer(string(body))
+	}
 	if err != nil {
 		return fail("source_data_invalid", "source_data_invalid")
 	}

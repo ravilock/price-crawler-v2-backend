@@ -427,18 +427,18 @@ func TestControlledCollection(t *testing.T) {
 	require.EqualValues(t, 1, deniedConnections.Load())
 	redirect.Store(false)
 	block.Store(true)
-	service.now = func() time.Time { return now.Add(240 * time.Second) }
+	service.now = func() time.Time { return now.Add(280 * time.Second) }
 	_, err = service.Collect(t.Context(), offerID.Hex(), "10000000-0000-4000-8000-000000000025", actorID)
 	var paused *CollectionError
 	require.ErrorAs(t, err, &paused)
 	require.Equal(t, "source_paused", paused.Code)
-	require.Equal(t, now.Add(270*time.Second), *paused.RetryAt)
+	require.Equal(t, now.Add(310*time.Second), *paused.RetryAt)
 	beforeConnections = connections.Load()
-	service.now = func() time.Time { return now.Add(300 * time.Second) }
+	service.now = func() time.Time { return now.Add(340 * time.Second) }
 	replayed, err = service.Collect(t.Context(), offerID.Hex(), "10000000-0000-4000-8000-000000000025", actorID)
 	require.NoError(t, err)
 	require.Equal(t, "failed", replayed.Status)
-	require.Equal(t, now.Add(270*time.Second), *replayed.RetryAt)
+	require.Equal(t, now.Add(310*time.Second), *replayed.RetryAt)
 	require.Equal(t, beforeConnections, connections.Load())
 	_, err = service.Collect(t.Context(), offerID.Hex(), "10000000-0000-4000-8000-000000000026", actorID)
 	require.ErrorAs(t, err, &paused)

@@ -142,6 +142,9 @@ func (g *sourceGate) finish(ctx context.Context, sourceID, requestID string, sta
 	}
 	defer delete(g.active, sourceID)
 	fields := bson.M{"next_start_at": startedAt.Add(interval), "updated_at": time.Now().UTC()}
+	if retryAt.After(startedAt.Add(interval)) {
+		fields["next_start_at"] = retryAt
+	}
 	update := bson.M{"$set": fields}
 	if blocked {
 		if retryAt.Before(startedAt.Add(interval)) {
