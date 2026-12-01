@@ -4,6 +4,9 @@ package catalog
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +37,11 @@ func TestRecoveryFromSavedObservation(t *testing.T) {
 	_, err = admin.Collection("source_request_state").InsertOne(ctx, bson.M{"_id": source, "next_start_at": now.Add(time.Hour), "updated_at": now, "block_id": pending, "block_reason": "test"})
 	require.NoError(t, err)
 	service := NewCollectionService(app)
+	var storeClients atomic.Int32
+	service.client = func(sourceDocument, string) (*http.Client, string, error) {
+		storeClients.Add(1)
+		return nil, "", errors.New("unexpected store request")
+	}
 	status, err := service.CollectionStatus(ctx, offer.Hex(), pending)
 	require.NoError(t, err)
 	require.Equal(t, "publication_pending", status.Reason)
@@ -53,6 +61,8 @@ func TestRecoveryFromSavedObservation(t *testing.T) {
 	count, err = admin.Collection("offer_publications").CountDocuments(ctx, bson.M{"offer_id": offer})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
+	require.Zero(t, storeClients.Load())
+	t.Log("status reads and saved recovery made no store request")
 	_, err = service.Collect(ctx, bson.NewObjectID().Hex(), pending, actor)
 	var issue *CollectionError
 	require.ErrorAs(t, err, &issue)

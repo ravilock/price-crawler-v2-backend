@@ -85,6 +85,14 @@ func TestCatalogRestartRecovery(t *testing.T) {
 	}
 	historyPath := "/catalog/products/" + product.Hex() + "/history"
 	before := request("GET", historyPath, "")
+	var savedOffer bson.M
+	require.NoError(t, db.Collection("catalog_offers").FindOne(ctx, bson.M{"_id": offer}).Decode(&savedOffer))
+	savedMonitors := make([]bson.M, len(monitorIDs))
+	for i, id := range monitorIDs {
+		require.NoError(t, db.Collection("monitorings").FindOne(ctx, bson.M{"_id": id}).Decode(&savedMonitors[i]))
+	}
+	t.Logf("before restart: product=%s offer=%s observations=%s,%s collected_at=%s,%s price_cents=100 history_count=2", product.Hex(), offer.Hex(), keys[0], keys[1], now.Format(time.RFC3339Nano), now.Add(time.Second).Format(time.RFC3339Nano))
+	t.Logf("before restart: monitorings=%s,%s owners=%s,%s link_product=%s", monitorIDs[0].Hex(), monitorIDs[1].Hex(), savedMonitors[0]["owner_id"].(bson.ObjectID).Hex(), savedMonitors[1]["owner_id"].(bson.ObjectID).Hex(), product.Hex())
 	dir := requiredSetting(t, "STACK_DIR")
 	project := os.Getenv("COMPOSE_PROJECT_NAME")
 	require.True(t, strings.HasPrefix(project, "price-crawler-integration-"))
@@ -101,21 +109,42 @@ func TestCatalogRestartRecovery(t *testing.T) {
 	}, 60*time.Second, time.Second)
 	client = &http.Client{Timeout: 10 * time.Second}
 	require.JSONEq(t, string(before), string(request("GET", historyPath, "")))
-	for _, id := range monitorIDs {
-		var record struct {
-			ProductID bson.ObjectID `bson:"product_id"`
-			OwnerID   bson.ObjectID `bson:"owner_id"`
-		}
+	var afterOffer bson.M
+	require.NoError(t, db.Collection("catalog_offers").FindOne(ctx, bson.M{"_id": offer}).Decode(&afterOffer))
+	require.Equal(t, savedOffer, afterOffer)
+	for i, id := range monitorIDs {
+		var record bson.M
 		require.NoError(t, db.Collection("monitorings").FindOne(ctx, bson.M{"_id": id}).Decode(&record))
-		require.Equal(t, product, record.ProductID)
-		require.False(t, record.OwnerID.IsZero())
+		require.Equal(t, savedMonitors[i], record)
 	}
+	t.Log("after restart: history, offer link, and both monitoring records match")
 	path := "/operations/catalog/offers/" + offer.Hex() + "/collections"
+	var stateBefore bson.M
+	require.NoError(t, db.Collection("source_request_state").FindOne(ctx, bson.M{"_id": source}).Decode(&stateBefore))
+	attemptsBefore := make([]bson.M, 2)
+	for i := range attemptsBefore {
+		require.NoError(t, db.Collection("collection_attempts").FindOne(ctx, bson.M{"_id": keys[i+2]}).Decode(&attemptsBefore[i]))
+	}
 	for i, reason := range []string{"publication_pending", "collection_interrupted"} {
 		var status catalog.CollectionResult
 		require.NoError(t, json.Unmarshal(request("GET", path+"/"+keys[i+2], ""), &status))
 		require.Equal(t, "interrupted", status.Status)
 		require.Equal(t, reason, status.Reason)
+		if i == 0 {
+			require.NotNil(t, status.CollectedAt)
+			require.Equal(t, now.Add(2*time.Second), *status.CollectedAt)
+		} else {
+			require.Nil(t, status.CollectedAt)
+		}
+		t.Logf("status after restart: request=%s status=%s reason=%s", keys[i+2], status.Status, status.Reason)
+	}
+	var stateAfter bson.M
+	require.NoError(t, db.Collection("source_request_state").FindOne(ctx, bson.M{"_id": source}).Decode(&stateAfter))
+	require.Equal(t, stateBefore, stateAfter)
+	for i := range attemptsBefore {
+		var attempt bson.M
+		require.NoError(t, db.Collection("collection_attempts").FindOne(ctx, bson.M{"_id": keys[i+2]}).Decode(&attempt))
+		require.Equal(t, attemptsBefore[i], attempt)
 	}
 	count, err := db.Collection("offer_publications").CountDocuments(ctx, bson.M{"offer_id": offer})
 	require.NoError(t, err)
@@ -127,4 +156,5 @@ func TestCatalogRestartRecovery(t *testing.T) {
 	require.NoError(t, json.Unmarshal(request("POST", path, keys[2]), &result))
 	require.Equal(t, "published", result.Status)
 	require.Equal(t, now.Add(2*time.Second), *result.CollectedAt)
+	t.Logf("recovery: request=%s status=%s collected_at=%s", result.RequestID, result.Status, result.CollectedAt.Format(time.RFC3339Nano))
 }
