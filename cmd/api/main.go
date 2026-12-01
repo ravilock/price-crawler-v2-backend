@@ -31,7 +31,8 @@ const databaseName = "price_crawler"
 
 // @title Price Crawler API
 // @version 1.0
-// @description Local profile and monitoring API.
+// @description Local profile, monitoring, catalog, and comparison API.
+// @description Public catalog reads need no credential.
 // @description Protected routes require Authorization: Bearer followed by an access token.
 // @securityDefinitions.apikey BearerAuth
 // @in header
