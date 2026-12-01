@@ -53,3 +53,17 @@ func New(probe func(context.Context) error, logger *slog.Logger) *echo.Echo {
 	})
 	return server
 }
+
+// RegisterPublicReadiness reports the availability of public catalog storage.
+func RegisterPublicReadiness(server *echo.Echo, probe func(context.Context) error, logger *slog.Logger) {
+	server.GET("/readyz/public", func(c *echo.Context) error {
+		ctx, cancel := context.WithTimeout(c.Request().Context(), 4*time.Second)
+		defer cancel()
+		c.Response().Header().Set("Cache-Control", "no-store")
+		if err := probe(ctx); err != nil {
+			logger.Warn("Public readiness check failed")
+			return c.JSON(http.StatusServiceUnavailable, errorResponse{Code: "unavailable", Message: "Service unavailable"})
+		}
+		return c.JSON(http.StatusOK, map[string]string{"status": "ready"})
+	})
+}

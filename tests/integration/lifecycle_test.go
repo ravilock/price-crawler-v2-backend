@@ -78,6 +78,7 @@ func TestStackRecoveryAndPersistence(t *testing.T) {
 	_, err = client.Get(kc.issuer.String() + "/.well-known/openid-configuration")
 	require.Error(t, err, "identity requests must fail while Keycloak is stopped")
 	compose("stop")
+	compose("up", "-d", "--wait", "--wait-timeout", "300", "keycloak")
 	compose("up", "-d", "--wait", "--wait-timeout", "300", "api")
 	token = kc.signIn(t, user)
 	after, err := requestProfile(t.Context(), kc.client, endpoint, token)

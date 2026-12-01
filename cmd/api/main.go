@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
 	"github.com/ravilock/price-crawler-v2-backend/internal/httpapi"
 	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
 	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/handlers"
@@ -38,7 +39,7 @@ const databaseName = "price_crawler"
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "-healthcheck" {
 		client := http.Client{Timeout: 5 * time.Second}
-		resp, err := client.Get("http://127.0.0.1:8080/readyz")
+		resp, err := client.Get("http://127.0.0.1:8080/readyz/public")
 		if err != nil {
 			os.Exit(1)
 		}
@@ -88,7 +89,19 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	verifier := identity.NewVerifier(identityClient, issuer, audience, internalRealm+identity.JWKSPath)
 	database := dbClient.Database(databaseName)
+	publicProbe := func(ctx context.Context) error {
+		required := []string{"product_identities", "catalog_sources", "catalog_offers", "price_observations", "offer_publications"}
+		names, err := database.ListCollectionNames(ctx, bson.D{{Key: "name", Value: bson.D{{Key: "$in", Value: required}}}},
+			options.ListCollections().SetAuthorizedCollections(true))
+		if err != nil || len(names) != len(required) {
+			return errors.New("public catalog storage unavailable")
+		}
+		return nil
+	}
 	probe := func(ctx context.Context) error {
+		if err := publicProbe(ctx); err != nil {
+			return err
+		}
 		required := []string{"user_profiles", "product_identities", "monitorings"}
 		names, err := database.ListCollectionNames(ctx, bson.D{{Key: "name", Value: bson.D{{Key: "$in", Value: required}}}},
 			options.ListCollections().SetAuthorizedCollections(true))
@@ -101,6 +114,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return verifier.CheckKeys(ctx)
 	}
 	router := httpapi.New(probe, logger)
+	httpapi.RegisterPublicReadiness(router, publicProbe, logger)
+	httpapi.RegisterPublicCatalog(router, catalog.NewPublicStore(database))
 	profiles := profile.NewStore(database)
 	httpapi.RegisterProfileEndpoints(router, verifier.Verify, profiles, logger)
 	monitoringService := services.New(repositories.NewStore(database))
