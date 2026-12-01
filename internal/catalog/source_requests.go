@@ -231,6 +231,11 @@ func sourceBlockResponse(status int, header http.Header, body []byte, now time.T
 	if !blocked {
 		return false, time.Time{}
 	}
+	retryAt := retryAfterHeader(header, now)
+	return true, retryAt
+}
+
+func retryAfterHeader(header http.Header, now time.Time) time.Time {
 	retryAt := now
 	value := strings.TrimSpace(header.Get("Retry-After"))
 	if seconds, err := strconv.ParseUint(value, 10, 64); err == nil && seconds > 0 {
@@ -244,7 +249,7 @@ func sourceBlockResponse(status int, header http.Header, body []byte, now time.T
 	} else if date, err := http.ParseTime(value); err == nil && date.After(now) {
 		retryAt = date.UTC()
 	}
-	return true, retryAt
+	return retryAt
 }
 
 func newSourceClient(source sourceDocument, rawURL string) (*http.Client, string, error) {

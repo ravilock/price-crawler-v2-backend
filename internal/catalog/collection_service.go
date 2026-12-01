@@ -338,6 +338,9 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 			return fail("url_not_approved", "url_not_approved")
 		}
 		retry := started.Add(interval)
+		if redirectRetry := retryAfterHeader(response.Header, responseReceived); redirectRetry.After(retry) {
+			retry = redirectRetry
+		}
 		result.RetryAt = &retry
 		failed, failure := fail("source_cooldown", "redirect_wait")
 		if issue, ok := failure.(*CollectionError); ok {

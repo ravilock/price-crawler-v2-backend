@@ -245,6 +245,7 @@ func TestControlledCollection(t *testing.T) {
 			return
 		}
 		if redirect.Load() {
+			w.Header().Set("Retry-After", "60")
 			location := destination.URL + "/private"
 			if approvedRedirect.Load() {
 				location = destination.URL + "/products/2"
@@ -399,14 +400,19 @@ func TestControlledCollection(t *testing.T) {
 	require.ErrorAs(t, err, &redirectCooldown)
 	require.Equal(t, "source_cooldown", redirectCooldown.Code)
 	require.Equal(t, "redirect_wait", redirectResult.Reason)
-	require.Equal(t, now.Add(190*time.Second), *redirectCooldown.RetryAt)
+	require.Equal(t, now.Add(220*time.Second), *redirectCooldown.RetryAt)
 	require.Zero(t, deniedConnections.Load())
 	service.now = func() time.Time { return now.Add(180 * time.Second) }
 	_, err = service.Collect(t.Context(), offerID.Hex(), "10000000-0000-4000-8000-000000000030", actorID)
 	require.ErrorAs(t, err, &redirectCooldown)
 	require.Equal(t, "source_cooldown", redirectCooldown.Code)
 	require.Zero(t, deniedConnections.Load())
-	service.now = func() time.Time { return now.Add(200 * time.Second) }
+	service.now = func() time.Time { return now.Add(210 * time.Second) }
+	_, err = service.Collect(t.Context(), offerID.Hex(), "10000000-0000-4000-8000-000000000032", actorID)
+	require.ErrorAs(t, err, &redirectCooldown)
+	require.Equal(t, now.Add(220*time.Second), *redirectCooldown.RetryAt)
+	require.Zero(t, deniedConnections.Load())
+	service.now = func() time.Time { return now.Add(230 * time.Second) }
 	_, err = admin.Collection("catalog_sources").UpdateOne(t.Context(), bson.M{"_id": sourceID}, bson.M{"$set": bson.M{"redirect_hosts": bson.A{}}})
 	require.NoError(t, err)
 	_, err = service.Collect(t.Context(), offerID.Hex(), "10000000-0000-4000-8000-000000000031", actorID)
