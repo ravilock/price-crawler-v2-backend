@@ -5,13 +5,18 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"regexp"
+	"strings"
+	"sync"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
-type PublicStore struct{ products *mongo.Collection }
+type PublicStore struct {
+	products *mongo.Collection
+	offerMu  sync.Mutex
+}
 
 func NewPublicStore(db *mongo.Database) *PublicStore {
 	return &PublicStore{products: db.Collection("product_identities")}
@@ -109,6 +114,14 @@ func decodeCursor(value, route, product string) (pageCursor, error) {
 	}
 	if route == "products" || route == "operator_products" {
 		if _, err := bson.ObjectIDFromHex(cursor.ID); err != nil || cursor.Title == "" {
+			return pageCursor{}, ErrInvalidInput
+		}
+	} else if route == "operator_offers" {
+		if _, err := bson.ObjectIDFromHex(cursor.ID); err != nil {
+			return pageCursor{}, ErrInvalidInput
+		}
+	} else if route == "operator_sources" {
+		if strings.TrimSpace(cursor.ID) == "" {
 			return pageCursor{}, ErrInvalidInput
 		}
 	} else if cursor.Time.IsZero() || !observationID.MatchString(cursor.ID) {

@@ -25,6 +25,14 @@ func TestCursorScope(t *testing.T) {
 	decoded, err := decodeCursor(*listCursor, "products", "")
 	require.NoError(t, err)
 	require.Equal(t, longTitle, decoded.Title)
+	offerCursor := encodeCursor(pageCursor{Route: "operator_offers", ID: product})
+	_, err = decodeCursor(*offerCursor, "operator_offers", "")
+	require.NoError(t, err)
+	_, err = decodeCursor(*offerCursor, "operator_sources", "")
+	require.ErrorIs(t, err, ErrInvalidInput)
+	sourceCursor := encodeCursor(pageCursor{Route: "operator_sources", ID: "test-source"})
+	_, err = decodeCursor(*sourceCursor, "operator_sources", "")
+	require.NoError(t, err)
 }
 
 func TestPublishedRowDecodesProductIdentity(t *testing.T) {

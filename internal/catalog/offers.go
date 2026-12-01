@@ -29,27 +29,39 @@ type LinkInput struct {
 
 func validateLink(product productDocument, input LinkInput) error {
 	if strings.TrimSpace(input.EvidenceReference) == "" {
-		return ErrInvalidInput
+		return &OfferValidationError{Fields: map[string]string{"evidenceReference": "required"}}
 	}
 	switch input.EvidenceMethod {
 	case "gtin":
-		if !validGTIN(input.ObservedGTIN) || !validGTIN(product.GTIN) {
-			return ErrInvalidInput
+		if !validGTIN(input.ObservedGTIN) {
+			return &OfferValidationError{Fields: map[string]string{"observedGtin": "format"}}
+		}
+		if !validGTIN(product.GTIN) {
+			return &OfferValidationError{Fields: map[string]string{"productId": "format"}}
 		}
 		if input.ObservedGTIN != product.GTIN {
 			return ErrIdentityMismatch
 		}
 	case "brand_model":
-		if normalizeText(input.ObservedBrand) == "" || normalizeText(input.ObservedModel) == "" ||
-			normalizeText(product.Brand) == "" || normalizeText(product.Model) == "" {
-			return ErrInvalidInput
+		fields := make(map[string]string)
+		if normalizeText(input.ObservedBrand) == "" {
+			fields["observedBrand"] = "required"
+		}
+		if normalizeText(input.ObservedModel) == "" {
+			fields["observedModel"] = "required"
+		}
+		if normalizeText(product.Brand) == "" || normalizeText(product.Model) == "" {
+			fields["productId"] = "format"
+		}
+		if len(fields) != 0 {
+			return &OfferValidationError{Fields: fields}
 		}
 		if normalizeText(input.ObservedBrand) != normalizeText(product.Brand) ||
 			normalizeText(input.ObservedModel) != normalizeText(product.Model) {
 			return ErrIdentityMismatch
 		}
 	default:
-		return ErrInvalidInput
+		return &OfferValidationError{Fields: map[string]string{"evidenceMethod": "format"}}
 	}
 	return nil
 }

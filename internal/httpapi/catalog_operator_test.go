@@ -19,6 +19,37 @@ import (
 
 type operatorProductStub struct{ err error }
 
+func (s operatorProductStub) ListSources(context.Context, string, int) (catalog.SourcePage, error) {
+	return catalog.SourcePage{Items: []catalog.OperatorSource{}}, s.err
+}
+func (s operatorProductStub) RegisterOffer(context.Context, string, string) (catalog.OperatorOffer, error) {
+	return catalog.OperatorOffer{ID: "0123456789abcdef01234567"}, s.err
+}
+
+func TestOfferRegistrationReturnsLocation(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(context.Context, string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{"manager"}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server := New(nil, logger)
+	RegisterOperatorProducts(server, operatorProductStub{}, verify, profiles, logger)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/operations/catalog/offers", strings.NewReader(`{"sourceId":"test","url":"https://example.com/product"}`))
+	req.Header.Set("Authorization", "Bearer manager")
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code)
+	require.Equal(t, "/api/v1/operations/catalog/offers/0123456789abcdef01234567", rec.Header().Get("Location"))
+}
+func (s operatorProductStub) GetOffer(context.Context, string) (catalog.OperatorOffer, error) {
+	return catalog.OperatorOffer{}, s.err
+}
+func (s operatorProductStub) ListOffers(context.Context, string, int) (catalog.OfferPage, error) {
+	return catalog.OfferPage{Items: []catalog.OperatorOffer{}}, s.err
+}
+
 func (s operatorProductStub) ApproveLink(context.Context, string, bson.ObjectID, catalog.LinkInput) error {
 	return s.err
 }
@@ -99,6 +130,75 @@ func TestLinkErrorDoesNotExposeStorageDetails(t *testing.T) {
 			require.Equal(t, tc.status, recorder.Code)
 			require.Contains(t, recorder.Body.String(), tc.code)
 			require.NotContains(t, recorder.Body.String(), "private storage details")
+		})
+	}
+}
+
+func TestOfferRegistrationErrors(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(context.Context, string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{"manager"}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{&catalog.DuplicateOfferError{ID: "0123456789abcdef01234567"}, 409, "duplicate_offer"},
+		{catalog.ErrOfferLimit, 409, "offer_limit_reached"},
+		{catalog.ErrURLNotApproved, 400, "url_not_approved"},
+		{&catalog.OfferValidationError{Fields: map[string]string{"url": "required"}}, 400, "invalid_input"},
+		{errors.New("private storage details"), 503, "temporarily_unavailable"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			server := New(nil, logger)
+			RegisterOperatorProducts(server, operatorProductStub{err: tc.err}, verify, profiles, logger)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/operations/catalog/offers", strings.NewReader(`{"sourceId":"test","url":"https://example.com/product"}`))
+			req.Header.Set("Authorization", "Bearer manager")
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			require.Equal(t, tc.status, rec.Code)
+			require.Contains(t, rec.Body.String(), tc.code)
+			require.NotContains(t, rec.Body.String(), "private storage details")
+			if tc.code == "duplicate_offer" {
+				require.Contains(t, rec.Body.String(), "0123456789abcdef01234567")
+			}
+			if tc.code == "invalid_input" {
+				require.Contains(t, rec.Body.String(), `"url"`)
+			}
+		})
+	}
+}
+
+func TestOfferRoutesRequireAuthorization(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(context.Context, string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{"entrepreneur"}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server := New(nil, logger)
+	RegisterOperatorProducts(server, operatorProductStub{}, verify, profiles, logger)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/operations/catalog/sources"},
+		{http.MethodGet, "/api/v1/operations/catalog/offers"},
+		{http.MethodGet, "/api/v1/operations/catalog/offers/0123456789abcdef01234567"},
+		{http.MethodPost, "/api/v1/operations/catalog/offers"},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusUnauthorized, rec.Code)
+			req = httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer user")
+			rec = httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusForbidden, rec.Code)
 		})
 	}
 }

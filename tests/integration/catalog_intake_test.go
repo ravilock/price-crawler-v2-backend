@@ -4,6 +4,9 @@ package integration
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,6 +54,71 @@ func TestCatalogProductIntake(t *testing.T) {
 	count, err := db.Collection("product_identities").CountDocuments(t.Context(), bson.M{"_id": id})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
+}
+
+func TestOfferRegistrationCapacity(t *testing.T) {
+	db := catalogAdmin(t)
+	store := catalog.NewPublicStore(monitoringDatabase(t))
+	sourceID := "intake-test-source"
+	t.Cleanup(func() {
+		_, _ = db.Collection("collection_attempts").DeleteMany(context.Background(), bson.M{"source_id": sourceID})
+		_, _ = db.Collection("catalog_offers").DeleteMany(context.Background(), bson.M{"source_id": sourceID})
+		_, _ = db.Collection("catalog_sources").DeleteOne(context.Background(), bson.M{"_id": sourceID})
+	})
+	_, err := db.Collection("catalog_sources").InsertOne(t.Context(), bson.M{"_id": sourceID, "scope": "test", "host": "intake.test", "store_name": "Controlled", "category": "test", "allowed_paths": bson.A{"/products"}, "allowed_query_parameters": bson.A{}, "sample_urls": bson.A{"https://intake.test/products/1"}, "data_use": "test", "retention_days": int32(30), "block_policy": "stop", "active": true, "minimum_interval_seconds": int32(10), "active_offer_limit": int32(1), "redirect_hosts": bson.A{}, "adapter_version": "test", "approval_id": "test"})
+	require.NoError(t, err)
+	_, err = store.RegisterOffer(t.Context(), sourceID, "https://outside.test/products/1")
+	require.ErrorIs(t, err, catalog.ErrURLNotApproved)
+	count, err := db.Collection("catalog_offers").CountDocuments(t.Context(), bson.M{"source_id": sourceID})
+	require.NoError(t, err)
+	require.Zero(t, count)
+	var wg sync.WaitGroup
+	results := make(chan error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := store.RegisterOffer(t.Context(), sourceID, fmt.Sprintf("https://intake.test/products/%d", i))
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+	var success, full int
+	for err := range results {
+		if err == nil {
+			success++
+		} else if errors.Is(err, catalog.ErrOfferLimit) {
+			full++
+		} else {
+			require.NoError(t, err)
+		}
+	}
+	require.Equal(t, 1, success)
+	require.Equal(t, 1, full)
+	var saved struct {
+		URL string `bson:"normalized_url"`
+	}
+	require.NoError(t, db.Collection("catalog_offers").FindOne(t.Context(), bson.M{"source_id": sourceID}).Decode(&saved))
+	_, err = store.RegisterOffer(t.Context(), sourceID, saved.URL)
+	var duplicate *catalog.DuplicateOfferError
+	require.ErrorAs(t, err, &duplicate)
+	require.NotEmpty(t, duplicate.ID)
+	offerID, err := bson.ObjectIDFromHex(duplicate.ID)
+	require.NoError(t, err)
+	_, err = db.Collection("collection_attempts").InsertOne(t.Context(), bson.M{"_id": "00000000-0000-4000-8000-000000000099", "offer_id": offerID, "source_id": sourceID, "actor_id": bson.NewObjectID(), "started_at": time.Now().UTC(), "status": "failed", "reason": "source_unreachable"})
+	require.NoError(t, err)
+	detail, err := store.GetOffer(t.Context(), duplicate.ID)
+	require.NoError(t, err)
+	require.Equal(t, saved.URL, detail.URL)
+	require.Equal(t, sourceID, detail.Source.ID)
+	require.Equal(t, "failed", detail.LastCollection.Status)
+	page, err := store.ListOffers(t.Context(), "", 100)
+	require.NoError(t, err)
+	require.NotEmpty(t, page.Items)
+	sources, err := store.ListSources(t.Context(), "", 100)
+	require.NoError(t, err)
+	require.Contains(t, sources.Items, catalog.OperatorSource{ID: sourceID, Name: "Controlled", Category: "test"})
 }
 
 func TestCatalogLinkIntake(t *testing.T) {
