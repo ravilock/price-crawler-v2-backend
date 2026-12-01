@@ -22,6 +22,7 @@ type productDocument struct {
 	Title     string        `bson:"title_normalized"`
 	Brand     string        `bson:"brand"`
 	Model     string        `bson:"model"`
+	GTIN      string        `bson:"gtin"`
 	Variant   Variant       `bson:"variant"`
 	Packaging Packaging     `bson:"packaging"`
 }
@@ -106,7 +107,7 @@ func decodeCursor(value, route, product string) (pageCursor, error) {
 	if err != nil || json.Unmarshal(data, &cursor) != nil || cursor.Route != route || cursor.Product != product || cursor.ID == "" {
 		return pageCursor{}, ErrInvalidInput
 	}
-	if route == "products" {
+	if route == "products" || route == "operator_products" {
 		if _, err := bson.ObjectIDFromHex(cursor.ID); err != nil || cursor.Title == "" {
 			return pageCursor{}, ErrInvalidInput
 		}

@@ -117,6 +117,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	httpapi.RegisterPublicReadiness(router, publicProbe, logger)
 	httpapi.RegisterPublicCatalog(router, catalog.NewPublicStore(database))
 	profiles := profile.NewStore(database)
+	httpapi.RegisterOperatorProducts(router, catalog.NewPublicStore(database), verifier.Verify, profiles, logger)
 	httpapi.RegisterProfileEndpoints(router, verifier.Verify, profiles, logger)
 	monitoringService := services.New(repositories.NewStore(database))
 	monitoringHandler := handlers.NewMonitoringHandler(monitoringService, logger)
