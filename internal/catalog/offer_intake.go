@@ -1,12 +1,12 @@
 package catalog
 
 import (
-	"slices"
 	"context"
 	"errors"
 	"net"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,6 +40,9 @@ type sourceDocument struct {
 	AllowedPaths           []string `bson:"allowed_paths"`
 	AllowedQueryParameters []string `bson:"allowed_query_parameters"`
 	SampleURLs             []string `bson:"sample_urls"`
+	MinimumIntervalSeconds int32    `bson:"minimum_interval_seconds"`
+	RedirectHosts          []string `bson:"redirect_hosts"`
+	AdapterVersion         string   `bson:"adapter_version"`
 }
 
 type OperatorSource struct {

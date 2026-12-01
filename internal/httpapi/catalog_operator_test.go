@@ -19,6 +19,100 @@ import (
 
 type operatorProductStub struct{ err error }
 
+type collectionStub struct {
+	result catalog.CollectionResult
+	err    error
+}
+
+func (s collectionStub) Collect(context.Context, string, string, bson.ObjectID) (catalog.CollectionResult, error) {
+	return s.result, s.err
+}
+
+func TestCollectionRoute(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(_ context.Context, token string) (identity.Claims, error) {
+		if token == "expired" {
+			return identity.Claims{}, errors.New("expired credential")
+		}
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{token}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server := New(nil, logger)
+	result := catalog.CollectionResult{RequestID: "10000000-0000-4000-8000-000000000001", OfferID: "0123456789abcdef01234567", Status: "failed", Reason: "identity_mismatch"}
+	RegisterOperatorCollections(server, collectionStub{result: result, err: &catalog.CollectionError{Code: "source_data_invalid"}}, verify, profiles, logger)
+	path := "/api/v1/operations/catalog/offers/0123456789abcdef01234567/collections"
+	request := httptest.NewRequest(http.MethodPost, path, nil)
+	request.Header.Set("Authorization", "Bearer manager")
+	request.Header.Set("Idempotency-Key", result.RequestID)
+	recorder := httptest.NewRecorder()
+	server.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusBadGateway, recorder.Code)
+	require.Contains(t, recorder.Body.String(), `"reason":"identity_mismatch"`)
+	request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+	request.Header.Set("Authorization", "Bearer manager")
+	request.Header.Set("Idempotency-Key", result.RequestID)
+	recorder = httptest.NewRecorder()
+	server.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	require.Contains(t, recorder.Body.String(), `"body":"Use an empty body"`)
+	require.NotContains(t, recorder.Body.String(), `"Idempotency-Key"`)
+	request = httptest.NewRequest(http.MethodPost, path, nil)
+	request.Header.Set("Authorization", "Bearer entrepreneur")
+	request.Header.Set("Idempotency-Key", result.RequestID)
+	recorder = httptest.NewRecorder()
+	server.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusForbidden, recorder.Code)
+	request = httptest.NewRequest(http.MethodPost, path, nil)
+	request.Header.Set("Authorization", "Bearer expired")
+	request.Header.Set("Idempotency-Key", result.RequestID)
+	recorder = httptest.NewRecorder()
+	server.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
+	require.Equal(t, "Bearer", recorder.Header().Get("WWW-Authenticate"))
+}
+
+func TestCollectionRedirectGuidance(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(context.Context, string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{"manager"}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server := New(nil, logger)
+	result := catalog.CollectionResult{RequestID: "10000000-0000-4000-8000-000000000001", OfferID: "0123456789abcdef01234567", Status: "failed", Reason: "redirect_wait"}
+	RegisterOperatorCollections(server, collectionStub{result: result, err: &catalog.CollectionError{Code: "source_cooldown"}}, verify, profiles, logger)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/operations/catalog/offers/0123456789abcdef01234567/collections", nil)
+	req.Header.Set("Authorization", "Bearer manager")
+	req.Header.Set("Idempotency-Key", result.RequestID)
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	require.Contains(t, rec.Body.String(), "Wait before a new request")
+}
+
+func TestCollectionUncertainWriteOmitsTerminalStatus(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(context.Context, string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{"manager"}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server := New(nil, logger)
+	result := catalog.CollectionResult{RequestID: "10000000-0000-4000-8000-000000000001", OfferID: "0123456789abcdef01234567", Status: "processing"}
+	RegisterOperatorCollections(server, collectionStub{result: result, err: &catalog.CollectionError{Code: "temporarily_unavailable"}}, verify, profiles, logger)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/operations/catalog/offers/0123456789abcdef01234567/collections", nil)
+	req.Header.Set("Authorization", "Bearer manager")
+	req.Header.Set("Idempotency-Key", result.RequestID)
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.NotContains(t, rec.Body.String(), `"status":"failed"`)
+}
+
 func (s operatorProductStub) ListSources(context.Context, string, int) (catalog.SourcePage, error) {
 	return catalog.SourcePage{Items: []catalog.OperatorSource{}}, s.err
 }

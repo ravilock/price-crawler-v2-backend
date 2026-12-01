@@ -39,11 +39,13 @@ var catalogFieldNames = map[string]bool{
 	"evidenceReference": true, "observedGtin": true, "observedBrand": true, "observedModel": true,
 	"observedVariant.description": true, "observedPackaging.description": true,
 	"observedPackaging.unitCount": true, "limit": true, "cursor": true, "Idempotency-Key": true,
+	"body": true,
 }
 
 var catalogFieldMessages = map[string]string{
 	"required": "Enter a value", "type": "Use the correct value type",
 	"format": "Use the correct format", "unit_count": "Enter a positive whole number",
+	"empty_body": "Use an empty body",
 }
 
 var objectIDPattern = regexp.MustCompile(`^[0-9a-f]{24}$`)

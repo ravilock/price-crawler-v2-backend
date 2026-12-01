@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 
 	"github.com/labstack/echo/v5"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
@@ -23,6 +24,57 @@ type OperatorProducts interface {
 	RegisterOffer(context.Context, string, string) (catalog.OperatorOffer, error)
 	GetOffer(context.Context, string) (catalog.OperatorOffer, error)
 	ListOffers(context.Context, string, int) (catalog.OfferPage, error)
+}
+
+type OperatorCollections interface {
+	Collect(context.Context, string, string, bson.ObjectID) (catalog.CollectionResult, error)
+}
+
+var collectionKeyPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func RegisterOperatorCollections(server *echo.Echo, service OperatorCollections, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
+	group.POST("/offers/:id/collections", func(c *echo.Context) error {
+		keys := c.Request().Header.Values("Idempotency-Key")
+		body, err := io.ReadAll(io.LimitReader(c.Request().Body, 1))
+		if err != nil || len(body) != 0 {
+			return writeCatalogError(c, "invalid_input", map[string]string{"body": "empty_body"}, "", nil)
+		}
+		if len(keys) != 1 || !collectionKeyPattern.MatchString(keys[0]) {
+			return writeCatalogError(c, "invalid_input", map[string]string{"Idempotency-Key": "format"}, "", nil)
+		}
+		caller, ok := identity.FromContext(c)
+		if !ok {
+			return echo.ErrUnauthorized
+		}
+		result, err := service.Collect(c.Request().Context(), c.Param("id"), keys[0], caller.Profile.ID)
+		if err != nil {
+			var issue *catalog.CollectionError
+			if !errors.As(err, &issue) {
+				return writeCatalogError(c, "temporarily_unavailable", nil, "", nil)
+			}
+			definition, known := catalogErrorCodes[issue.Code]
+			if !known {
+				return writeCatalogError(c, "temporarily_unavailable", nil, "", nil)
+			}
+			response := map[string]any{"code": issue.Code, "message": definition.message}
+			if issue.Code == "source_paused" {
+				response["message"] = "Review the source policy before another collection"
+			}
+			if issue.RetryAt != nil {
+				response["retryAt"] = issue.RetryAt.UTC()
+			}
+			if result.Status == "failed" {
+				response["requestId"], response["offerId"], response["status"], response["reason"] = result.RequestID, result.OfferID, result.Status, result.Reason
+			}
+			return c.JSON(definition.status, response)
+		}
+		status := http.StatusOK
+		if result.Status == "processing" {
+			status = http.StatusAccepted
+		}
+		return c.JSON(status, result)
+	})
 }
 
 func RegisterOperatorProducts(server *echo.Echo, store OperatorProducts, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
