@@ -11,6 +11,7 @@ import (
 type PublicCatalog = handlers.PublicCatalog
 type OperatorProducts = handlers.OperatorProducts
 type OperatorCollections = handlers.OperatorCollections
+type OperatorDiscovery = handlers.Discovery
 
 func RegisterPublicCatalog(server *echo.Echo, store PublicCatalog) {
 	RegisterPublicCatalogHandler(server, handlers.NewPublic(store))
@@ -49,4 +50,13 @@ func RegisterOperatorCollectionsHandler(server *echo.Echo, handler *handlers.Ope
 	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
 	group.GET("/offers/:id/collections/:requestId", handler.Status)
 	group.POST("/offers/:id/collections", handler.Collect)
+}
+
+func RegisterOperatorDiscovery(server *echo.Echo, service OperatorDiscovery, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	RegisterOperatorDiscoveryHandler(server, handlers.NewDiscovery(service), verify, profiles, logger)
+}
+
+func RegisterOperatorDiscoveryHandler(server *echo.Echo, handler *handlers.DiscoveryHandler, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
+	group.POST("/sources/:sourceId/discoveries", handler.Request)
 }

@@ -15,6 +15,7 @@ var catalogErrorCodes = map[string]struct {
 }{
 	"invalid_input":           {http.StatusBadRequest, "Correct the input"},
 	"url_not_approved":        {http.StatusBadRequest, "Use an approved URL"},
+	"discovery_not_approved":  {http.StatusBadRequest, "Use an approved discovery mode and entry URL"},
 	"identity_mismatch":       {http.StatusBadRequest, "The identity does not match"},
 	"product_not_found":       {http.StatusNotFound, "The product does not exist"},
 	"offer_not_found":         {http.StatusNotFound, "The offer does not exist"},

@@ -140,6 +140,20 @@ func (r *Jobs) Complete(ctx context.Context, id, token, outcome string, now time
 	return err == nil && result.MatchedCount == 1, err
 }
 
+// SaveDiscoveryCounts records the accepted, duplicate, and denied URL counts
+// for the current claim before the cycle closes.
+func (r *Jobs) SaveDiscoveryCounts(ctx context.Context, id, token string, counts models.DiscoveryCounts) (bool, error) {
+	if !jobIDPattern.MatchString(id) || !jobTokenPattern.MatchString(token) || counts.New < 0 || counts.Duplicate < 0 || counts.Denied < 0 {
+		return false, catalog.ErrInvalidInput
+	}
+	filter := bson.M{"_id": id, "open": true, "claim_token": token, "operation": models.JobOperationDiscovery}
+	update := bson.M{"$set": bson.M{"discovery_counts": bson.M{
+		"new": counts.New, "duplicate": counts.Duplicate, "denied": counts.Denied,
+	}}}
+	result, err := r.jobs.UpdateOne(ctx, filter, update)
+	return err == nil && result.MatchedCount == 1, err
+}
+
 // ClaimDispatch reserves the delivery of a due, unsent cycle.
 func (r *Jobs) ClaimDispatch(ctx context.Context, id, token string, now, leaseUntil time.Time) (bool, error) {
 	if !jobIDPattern.MatchString(id) || !jobTokenPattern.MatchString(token) || !leaseUntil.After(now) {
