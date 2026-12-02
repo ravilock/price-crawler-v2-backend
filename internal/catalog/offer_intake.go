@@ -12,8 +12,9 @@ import (
 )
 
 var (
-	ErrURLNotApproved = errors.New("URL not approved")
-	ErrOfferLimit     = errors.New("offer limit reached")
+	ErrURLNotApproved       = errors.New("URL not approved")
+	ErrOfferLimit           = errors.New("offer limit reached")
+	ErrDiscoveryNotApproved = errors.New("discovery not approved")
 )
 
 type DuplicateOfferError struct{ ID string }
@@ -29,9 +30,12 @@ type sourceDocument = models.SourceRecord
 type SourceRecord = models.SourceRecord
 
 type OperatorSource struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Category string `json:"category"`
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	Category         string  `json:"category"`
+	DiscoveryMode    *string `json:"discoveryMode"`
+	ActiveOfferLimit int32   `json:"activeOfferLimit"`
+	State            string  `json:"state"`
 }
 
 type SourcePage struct {

@@ -25,6 +25,64 @@ func (_m *MockOperatorRepository) EXPECT() *MockOperatorRepository_Expecter {
 	return &MockOperatorRepository_Expecter{mock: &_m.Mock}
 }
 
+// ActivateOffer provides a mock function with given fields: _a0, _a1, _a2
+func (_m *MockOperatorRepository) ActivateOffer(_a0 context.Context, _a1 bson.ObjectID, _a2 time.Time) (bool, error) {
+	ret := _m.Called(_a0, _a1, _a2)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ActivateOffer")
+	}
+
+	var r0 bool
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID, time.Time) (bool, error)); ok {
+		return rf(_a0, _a1, _a2)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID, time.Time) bool); ok {
+		r0 = rf(_a0, _a1, _a2)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, bson.ObjectID, time.Time) error); ok {
+		r1 = rf(_a0, _a1, _a2)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockOperatorRepository_ActivateOffer_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ActivateOffer'
+type MockOperatorRepository_ActivateOffer_Call struct {
+	*mock.Call
+}
+
+// ActivateOffer is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 bson.ObjectID
+//   - _a2 time.Time
+func (_e *MockOperatorRepository_Expecter) ActivateOffer(_a0 interface{}, _a1 interface{}, _a2 interface{}) *MockOperatorRepository_ActivateOffer_Call {
+	return &MockOperatorRepository_ActivateOffer_Call{Call: _e.mock.On("ActivateOffer", _a0, _a1, _a2)}
+}
+
+func (_c *MockOperatorRepository_ActivateOffer_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID, _a2 time.Time)) *MockOperatorRepository_ActivateOffer_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(bson.ObjectID), args[2].(time.Time))
+	})
+	return _c
+}
+
+func (_c *MockOperatorRepository_ActivateOffer_Call) Return(_a0 bool, _a1 error) *MockOperatorRepository_ActivateOffer_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockOperatorRepository_ActivateOffer_Call) RunAndReturn(run func(context.Context, bson.ObjectID, time.Time) (bool, error)) *MockOperatorRepository_ActivateOffer_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CountActiveOffers provides a mock function with given fields: _a0, _a1
 func (_m *MockOperatorRepository) CountActiveOffers(_a0 context.Context, _a1 string) (int64, error) {
 	ret := _m.Called(_a0, _a1)
@@ -135,6 +193,63 @@ func (_c *MockOperatorRepository_FindActiveSource_Call) Return(_a0 models.Source
 }
 
 func (_c *MockOperatorRepository_FindActiveSource_Call) RunAndReturn(run func(context.Context, string) (models.SourceRecord, error)) *MockOperatorRepository_FindActiveSource_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// FindOfferByID provides a mock function with given fields: _a0, _a1
+func (_m *MockOperatorRepository) FindOfferByID(_a0 context.Context, _a1 bson.ObjectID) (models.OfferRecord, error) {
+	ret := _m.Called(_a0, _a1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for FindOfferByID")
+	}
+
+	var r0 models.OfferRecord
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID) (models.OfferRecord, error)); ok {
+		return rf(_a0, _a1)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID) models.OfferRecord); ok {
+		r0 = rf(_a0, _a1)
+	} else {
+		r0 = ret.Get(0).(models.OfferRecord)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, bson.ObjectID) error); ok {
+		r1 = rf(_a0, _a1)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockOperatorRepository_FindOfferByID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindOfferByID'
+type MockOperatorRepository_FindOfferByID_Call struct {
+	*mock.Call
+}
+
+// FindOfferByID is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 bson.ObjectID
+func (_e *MockOperatorRepository_Expecter) FindOfferByID(_a0 interface{}, _a1 interface{}) *MockOperatorRepository_FindOfferByID_Call {
+	return &MockOperatorRepository_FindOfferByID_Call{Call: _e.mock.On("FindOfferByID", _a0, _a1)}
+}
+
+func (_c *MockOperatorRepository_FindOfferByID_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID)) *MockOperatorRepository_FindOfferByID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(bson.ObjectID))
+	})
+	return _c
+}
+
+func (_c *MockOperatorRepository_FindOfferByID_Call) Return(_a0 models.OfferRecord, _a1 error) *MockOperatorRepository_FindOfferByID_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockOperatorRepository_FindOfferByID_Call) RunAndReturn(run func(context.Context, bson.ObjectID) (models.OfferRecord, error)) *MockOperatorRepository_FindOfferByID_Call {
 	_c.Call.Return(run)
 	return _c
 }

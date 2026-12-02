@@ -36,7 +36,22 @@ func (s *PublicStore) ListSources(ctx context.Context, cursor string, limit int)
 		page.NextCursor = encodeCursor(pageCursor{Route: "operator_sources", ID: docs[len(docs)-1].ID})
 	}
 	for _, source := range docs {
-		page.Items = append(page.Items, OperatorSource{ID: source.ID, Name: source.Name, Category: source.Category})
+		item := OperatorSource{ID: source.ID, Name: source.Name, Category: source.Category, ActiveOfferLimit: source.Limit, State: "active"}
+		if source.DiscoveryMode != "" {
+			mode := source.DiscoveryMode
+			item.DiscoveryMode = &mode
+		}
+		var state struct {
+			BlockID     string `bson:"block_id"`
+			BlockReason string `bson:"block_reason"`
+		}
+		err := s.products.Database().Collection("source_request_state").FindOne(ctx, bson.M{"_id": source.ID}).Decode(&state)
+		if err == nil && (state.BlockID != "" || state.BlockReason != "") {
+			item.State = "blocked"
+		} else if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+			return page, err
+		}
+		page.Items = append(page.Items, item)
 	}
 	return page, nil
 }
@@ -70,9 +85,38 @@ func (s *PublicStore) CountActiveOffers(ctx context.Context, sourceID string) (i
 	return s.products.Database().Collection("catalog_offers").CountDocuments(ctx, bson.M{"source_id": sourceID, "active": true})
 }
 
+func (s *PublicStore) FindOfferByID(ctx context.Context, offerID bson.ObjectID) (OfferRecord, error) {
+	var offer offerDocument
+	if err := s.products.Database().Collection("catalog_offers").FindOne(ctx, bson.M{"_id": offerID}).Decode(&offer); err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return OfferRecord{}, ErrOfferNotFound
+		}
+		return OfferRecord{}, err
+	}
+	return offer, nil
+}
+
+func (s *PublicStore) ActivateOffer(ctx context.Context, offerID bson.ObjectID, now time.Time) (bool, error) {
+	result, err := s.products.Database().Collection("catalog_offers").UpdateOne(ctx,
+		bson.M{"_id": offerID, "active": false},
+		bson.M{"$set": bson.M{"active": true, "next_due_at": now, "updated_at": now}})
+	return err == nil && result.MatchedCount == 1, err
+}
+
+func (s *PublicStore) InsertDiscoveredOffer(ctx context.Context, offerID bson.ObjectID, sourceID, normalized string, now time.Time) (bool, error) {
+	_, err := s.products.Database().Collection("catalog_offers").InsertOne(ctx, bson.M{
+		"_id": offerID, "source_id": sourceID, "normalized_url": normalized, "active": true,
+		"next_due_at": now, "created_at": now, "updated_at": now,
+	})
+	if mongo.IsDuplicateKeyError(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *PublicStore) InsertOffer(ctx context.Context, offer OfferRecord, now time.Time) error {
 	offers := s.products.Database().Collection("catalog_offers")
-	_, err := offers.InsertOne(ctx, bson.M{"_id": offer.ID, "source_id": offer.SourceID, "normalized_url": offer.URL, "active": true, "created_at": now, "updated_at": now})
+	_, err := offers.InsertOne(ctx, bson.M{"_id": offer.ID, "source_id": offer.SourceID, "normalized_url": offer.URL, "active": true, "next_due_at": now, "created_at": now, "updated_at": now})
 	if mongo.IsDuplicateKeyError(err) {
 		existing, lookup := s.FindOfferByURL(ctx, offer.URL)
 		if lookup != nil {
@@ -101,7 +145,11 @@ func (s *PublicStore) GetOffer(ctx context.Context, offerID string) (OperatorOff
 	if err != nil {
 		return OperatorOffer{}, err
 	}
-	result.Source = &OperatorSource{ID: source.ID, Name: source.Name, Category: source.Category}
+	result.Source = &OperatorSource{ID: source.ID, Name: source.Name, Category: source.Category, ActiveOfferLimit: source.Limit, State: "active"}
+	if source.DiscoveryMode != "" {
+		mode := source.DiscoveryMode
+		result.Source.DiscoveryMode = &mode
+	}
 	var last CollectionSummary
 	err = s.products.Database().Collection("collection_attempts").FindOne(ctx, bson.M{"offer_id": id}, options.FindOne().SetSort(bson.D{{Key: "started_at", Value: -1}, {Key: "_id", Value: -1}})).Decode(&last)
 	if err == nil {

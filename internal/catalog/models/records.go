@@ -40,6 +40,8 @@ type OfferRecord struct {
 	ID       bson.ObjectID `bson:"_id"`
 	SourceID string        `bson:"source_id"`
 	URL      string        `bson:"normalized_url"`
+	Active   bool          `bson:"active"`
+	NextDue  time.Time     `bson:"next_due_at"`
 	Link     *LinkRecord   `bson:"link"`
 }
 
@@ -57,4 +59,7 @@ type SourceRecord struct {
 	MinimumIntervalSeconds int32    `bson:"minimum_interval_seconds"`
 	RedirectHosts          []string `bson:"redirect_hosts"`
 	AdapterVersion         string   `bson:"adapter_version"`
+	ApprovalID             string   `bson:"approval_id"`
+	DiscoveryMode          string   `bson:"discovery_mode,omitempty"`
+	EntryURLs              []string `bson:"entry_urls,omitempty"`
 }

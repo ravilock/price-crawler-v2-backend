@@ -21,16 +21,25 @@ type OperatorRepository interface {
 	LockOfferCapacity() func()
 	FindActiveSource(context.Context, string) (catalog.SourceRecord, error)
 	FindOfferByURL(context.Context, string) (catalog.OfferRecord, error)
+	FindOfferByID(context.Context, bson.ObjectID) (catalog.OfferRecord, error)
 	CountActiveOffers(context.Context, string) (int64, error)
 	InsertOffer(context.Context, catalog.OfferRecord, time.Time) error
+	ActivateOffer(context.Context, bson.ObjectID, time.Time) (bool, error)
 	GetOffer(context.Context, string) (catalog.OperatorOffer, error)
 	ListOffers(context.Context, string, int) (catalog.OfferPage, error)
 }
 
-type Operator struct{ OperatorRepository }
+type Operator struct {
+	OperatorRepository
+	capacity *OfferCapacityService
+}
 
-func NewOperator(repository OperatorRepository) *Operator {
-	return &Operator{OperatorRepository: repository}
+func NewOperator(repository OperatorRepository, capacity ...*OfferCapacityService) *Operator {
+	service := &Operator{OperatorRepository: repository}
+	if len(capacity) != 0 {
+		service.capacity = capacity[0]
+	}
+	return service
 }
 
 func (s *Operator) RegisterOffer(ctx context.Context, sourceID, rawURL string) (catalog.OperatorOffer, error) {
@@ -44,8 +53,6 @@ func (s *Operator) RegisterOffer(ctx context.Context, sourceID, rawURL string) (
 	if len(fields) != 0 {
 		return catalog.OperatorOffer{}, &catalog.OfferValidationError{Fields: fields}
 	}
-	unlock := s.LockOfferCapacity()
-	defer unlock()
 	source, err := s.FindActiveSource(ctx, sourceID)
 	if err != nil {
 		return catalog.OperatorOffer{}, err
@@ -54,6 +61,11 @@ func (s *Operator) RegisterOffer(ctx context.Context, sourceID, rawURL string) (
 	if err != nil {
 		return catalog.OperatorOffer{}, err
 	}
+	if s.capacity != nil {
+		return s.registerWithCapacity(ctx, source, normalized)
+	}
+	unlock := s.LockOfferCapacity()
+	defer unlock()
 	existing, err := s.FindOfferByURL(ctx, normalized)
 	if err == nil {
 		return catalog.OperatorOffer{}, &catalog.DuplicateOfferError{ID: existing.ID.Hex()}
@@ -73,6 +85,102 @@ func (s *Operator) RegisterOffer(ctx context.Context, sourceID, rawURL string) (
 		return catalog.OperatorOffer{}, err
 	}
 	return assemblers.OperatorOffer(offer), nil
+}
+
+func (s *Operator) registerWithCapacity(ctx context.Context, source catalog.SourceRecord, normalized string) (catalog.OperatorOffer, error) {
+	lease, err := s.capacity.Reserve(ctx, source.ID, source.Limit)
+	if err != nil {
+		return catalog.OperatorOffer{}, err
+	}
+	released := false
+	defer func() {
+		if !released {
+			_ = lease.Release(context.Background())
+		}
+	}()
+	existing, err := s.FindOfferByURL(ctx, normalized)
+	if err == nil {
+		if releaseErr := lease.Release(ctx); releaseErr != nil {
+			return catalog.OperatorOffer{}, releaseErr
+		}
+		released = true
+		return catalog.OperatorOffer{}, &catalog.DuplicateOfferError{ID: existing.ID.Hex()}
+	}
+	if !errors.Is(err, catalog.ErrOfferNotFound) {
+		return catalog.OperatorOffer{}, err
+	}
+	offer := catalog.OfferRecord{ID: bson.NewObjectID(), SourceID: source.ID, URL: normalized}
+	if err := s.InsertOffer(ctx, offer, time.Now().UTC()); err != nil {
+		if existing, lookupErr := s.FindOfferByURL(ctx, normalized); lookupErr == nil {
+			if releaseErr := lease.Release(ctx); releaseErr != nil {
+				return catalog.OperatorOffer{}, releaseErr
+			}
+			released = true
+			return catalog.OperatorOffer{}, &catalog.DuplicateOfferError{ID: existing.ID.Hex()}
+		}
+		return catalog.OperatorOffer{}, err
+	}
+	if err := lease.Commit(ctx); err != nil {
+		return catalog.OperatorOffer{}, err
+	}
+	released = true
+	return assemblers.OperatorOffer(offer), nil
+}
+
+// ReactivateOffer applies the current capacity limit. An active offer stays
+// active; a lower limit never deactivates saved offers.
+func (s *Operator) ReactivateOffer(ctx context.Context, rawOfferID, reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return catalog.ErrInvalidInput
+	}
+	offerID, err := bson.ObjectIDFromHex(rawOfferID)
+	if err != nil {
+		return catalog.ErrInvalidInput
+	}
+	offer, err := s.FindOfferByID(ctx, offerID)
+	if err != nil {
+		return err
+	}
+	if offer.Active {
+		return nil
+	}
+	source, err := s.FindActiveSource(ctx, offer.SourceID)
+	if err != nil {
+		return err
+	}
+	if s.capacity == nil {
+		count, err := s.CountActiveOffers(ctx, offer.SourceID)
+		if err != nil {
+			return err
+		}
+		if source.Limit < 1 || source.Limit > 100 || count >= int64(source.Limit) {
+			return catalog.ErrOfferLimit
+		}
+		matched, err := s.ActivateOffer(ctx, offerID, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		if !matched {
+			return catalog.ErrOfferNotFound
+		}
+		return nil
+	}
+	lease, err := s.capacity.Reserve(ctx, source.ID, source.Limit)
+	if err != nil {
+		return err
+	}
+	matched, err := s.ActivateOffer(ctx, offerID, time.Now().UTC())
+	if err != nil || !matched {
+		_ = lease.Release(context.Background())
+		if err != nil {
+			return err
+		}
+		return catalog.ErrOfferNotFound
+	}
+	if err := lease.Commit(ctx); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *Operator) ApproveLink(ctx context.Context, offerID string, actorID bson.ObjectID, input catalog.LinkInput) error {
