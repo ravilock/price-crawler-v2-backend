@@ -3,6 +3,8 @@ package catalog
 import (
 	"errors"
 	"time"
+
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
 )
 
 var (
@@ -10,14 +12,8 @@ var (
 	ErrInvalidInput = errors.New("invalid input")
 )
 
-type Variant struct {
-	Description string `json:"description" bson:"description"`
-}
-
-type Packaging struct {
-	Description string `json:"description" bson:"description"`
-	UnitCount   int32  `json:"unitCount" bson:"unit_count"`
-}
+type Variant = models.Variant
+type Packaging = models.Packaging
 
 type Product struct {
 	ID        string    `json:"id"`

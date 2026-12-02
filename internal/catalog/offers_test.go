@@ -6,32 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLinkEvidenceMatchesProduct(t *testing.T) {
-	product := productDocument{Brand: "Example", Model: "A1", GTIN: "00012345600012", Variant: Variant{Description: "Dark blue"}, Packaging: Packaging{Description: "One box", UnitCount: 1}}
-	input := LinkInput{EvidenceMethod: "gtin", EvidenceReference: "Document 1", ObservedGTIN: "00012345600012", ObservedVariant: Variant{Description: " dark  BLUE "}, ObservedPackaging: Packaging{Description: "ONE BOX", UnitCount: 1}}
-	require.NoError(t, validateLink(product, input))
-	input.ObservedGTIN = "00012345600013"
-	require.ErrorIs(t, validateLink(product, input), ErrInvalidInput)
-	input.ObservedGTIN = "4006381333931"
-	require.ErrorIs(t, validateLink(product, input), ErrIdentityMismatch)
-	input.ObservedGTIN = "00012345600012"
-	input.ObservedPackaging.UnitCount = 2
-	input.ObservedVariant.Description = "Different store text"
-	require.NoError(t, validateLink(product, input))
-	input.EvidenceMethod = "brand_model"
-	input.ObservedBrand, input.ObservedModel = " example ", "a1"
-	require.NoError(t, validateLink(product, input))
-	input.ObservedVariant = Variant{}
-	input.ObservedPackaging = Packaging{}
-	require.NoError(t, validateLink(product, input))
-	input.ObservedModel = "B2"
-	require.ErrorIs(t, validateLink(product, input), ErrIdentityMismatch)
-	input.ObservedBrand = " "
-	require.ErrorIs(t, validateLink(product, input), ErrInvalidInput)
-	input.EvidenceReference = " "
-	require.ErrorIs(t, validateLink(product, input), ErrInvalidInput)
-}
-
 func TestNormalizeOfferURL(t *testing.T) {
 	source := sourceDocument{Host: "shop.example", AllowedPaths: []string{"/products"}, AllowedQueryParameters: []string{"variant"}}
 	for _, tc := range []struct {

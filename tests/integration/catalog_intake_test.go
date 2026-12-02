@@ -11,13 +11,15 @@ import (
 	"time"
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/repositories"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/services"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestCatalogProductIntake(t *testing.T) {
 	db := catalogAdmin(t)
-	store := catalog.NewPublicStore(db)
+	store := services.NewOperator(repositories.NewPublicStore(db))
 	id := bson.NewObjectID()
 	t.Cleanup(func() { _, _ = db.Collection("product_identities").DeleteOne(context.Background(), bson.M{"_id": id}) })
 	gtin := "00012345600012"
@@ -58,7 +60,7 @@ func TestCatalogProductIntake(t *testing.T) {
 
 func TestOfferRegistrationCapacity(t *testing.T) {
 	db := catalogAdmin(t)
-	store := catalog.NewPublicStore(monitoringDatabase(t))
+	store := services.NewOperator(repositories.NewPublicStore(monitoringDatabase(t)))
 	sourceID := "intake-test-source"
 	t.Cleanup(func() {
 		_, _ = db.Collection("collection_attempts").DeleteMany(context.Background(), bson.M{"source_id": sourceID})
@@ -123,7 +125,7 @@ func TestOfferRegistrationCapacity(t *testing.T) {
 
 func TestCatalogLinkIntake(t *testing.T) {
 	db := catalogAdmin(t)
-	store := catalog.NewPublicStore(db)
+	store := services.NewOperator(repositories.NewPublicStore(db))
 	productID, offerID, actorID := bson.NewObjectID(), bson.NewObjectID(), bson.NewObjectID()
 	t.Cleanup(func() {
 		_, _ = db.Collection("catalog_offers").DeleteOne(context.Background(), bson.M{"_id": offerID})

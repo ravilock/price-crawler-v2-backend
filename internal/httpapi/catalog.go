@@ -1,0 +1,52 @@
+package httpapi
+
+import (
+	"log/slog"
+
+	"github.com/labstack/echo/v5"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/handlers"
+	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
+)
+
+type PublicCatalog = handlers.PublicCatalog
+type OperatorProducts = handlers.OperatorProducts
+type OperatorCollections = handlers.OperatorCollections
+
+func RegisterPublicCatalog(server *echo.Echo, store PublicCatalog) {
+	RegisterPublicCatalogHandler(server, handlers.NewPublic(store))
+}
+
+func RegisterPublicCatalogHandler(server *echo.Echo, handler *handlers.PublicHandler) {
+	group := server.Group("/api/v1/catalog")
+	group.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error { c.Response().Header().Set("Cache-Control", "no-store"); return next(c) }
+	})
+	group.GET("/products", handler.ListProducts)
+	group.GET("/products/:id", handler.Compare)
+	group.GET("/products/:id/history", handler.History)
+}
+
+func RegisterOperatorProducts(server *echo.Echo, store OperatorProducts, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	RegisterOperatorProductsHandler(server, handlers.NewOperatorProducts(store), verify, profiles, logger)
+}
+
+func RegisterOperatorProductsHandler(server *echo.Echo, handler *handlers.OperatorProductHandler, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
+	group.GET("/sources", handler.ListSources)
+	group.GET("/offers", handler.ListOffers)
+	group.GET("/offers/:id", handler.GetOffer)
+	group.POST("/offers", handler.RegisterOffer)
+	group.PUT("/offers/:id/link", handler.ApproveLink)
+	group.GET("/products", handler.ListProducts)
+	group.PUT("/products/:id", handler.CreateProduct)
+}
+
+func RegisterOperatorCollections(server *echo.Echo, service OperatorCollections, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	RegisterOperatorCollectionsHandler(server, handlers.NewOperatorCollections(service), verify, profiles, logger)
+}
+
+func RegisterOperatorCollectionsHandler(server *echo.Echo, handler *handlers.OperatorCollectionHandler, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
+	group.GET("/offers/:id/collections/:requestId", handler.Status)
+	group.POST("/offers/:id/collections", handler.Collect)
+}

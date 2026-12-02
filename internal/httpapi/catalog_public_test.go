@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -41,6 +42,7 @@ func TestPublicCatalogRoutes(t *testing.T) {
 		{"empty cursor", "/api/v1/catalog/products?cursor=", nil, 400, `"code":"invalid_input"`},
 		{"invalid ID", "/api/v1/catalog/products/no", nil, 400, `"code":"invalid_input"`},
 		{"unknown", "/api/v1/catalog/products/0123456789abcdef01234567", catalog.ErrNotFound, 404, `"code":"product_not_found"`},
+		{"wrapped unknown", "/api/v1/catalog/products/0123456789abcdef01234567", fmt.Errorf("private: %w", catalog.ErrNotFound), 404, `"code":"product_not_found"`},
 		{"bad cursor", "/api/v1/catalog/products?cursor=bad", catalog.ErrInvalidInput, 400, `"code":"invalid_input"`},
 		{"storage error", "/api/v1/catalog/products", errors.New("private storage details"), 503, `"code":"temporarily_unavailable"`},
 	} {
@@ -52,6 +54,7 @@ func TestPublicCatalogRoutes(t *testing.T) {
 			require.Equal(t, tc.status, recorder.Code)
 			require.Contains(t, recorder.Body.String(), tc.contains)
 			require.NotContains(t, recorder.Body.String(), "private storage details")
+			require.NotContains(t, recorder.Body.String(), "private:")
 			require.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
 		})
 	}

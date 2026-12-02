@@ -95,6 +95,8 @@ func TestPublicCatalogJourney(t *testing.T) {
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.Equal(t, status, resp.StatusCode, "%s", body)
+		require.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+		require.Contains(t, resp.Header.Get("Content-Type"), "application/json")
 		require.NotContains(t, string(body), "private-")
 		return body
 	}
@@ -142,6 +144,9 @@ func TestPublicCatalogJourney(t *testing.T) {
 	require.Len(t, list.Items, 1)
 	require.NotNil(t, list.NextCursor)
 	get("?limit=1&cursor="+url.QueryEscape(*list.NextCursor), 200)
+	for _, query := range []string{"?limit=0", "?limit=101", "?limit=1&limit=2", "?cursor=", "?cursor=a&cursor=b"} {
+		get(query, http.StatusBadRequest)
+	}
 
 	dir := requiredSetting(t, "STACK_DIR")
 	compose := func(args ...string) {

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/repositories"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/services"
 	"github.com/ravilock/price-crawler-v2-backend/internal/httpapi"
 	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
 	"github.com/ravilock/price-crawler-v2-backend/internal/profile"
@@ -70,8 +72,9 @@ func TestCollectionHTTPJourney(t *testing.T) {
 		return identity.Claims{Subject: "test", Name: "test", Email: "test@example.com", Roles: []string{"manager"}}, nil
 	}
 	server := httpapi.New(nil, logger)
-	httpapi.RegisterOperatorCollections(server, catalog.NewCollectionService(app), verify, collectionProfile{ID: actorID}, logger)
-	httpapi.RegisterPublicCatalog(server, catalog.NewPublicStore(app))
+	collection := services.NewCollectionService(repositories.NewCollection(app), repositories.NewSource(app), repositories.NewPublication(app, nil))
+	httpapi.RegisterOperatorCollections(server, collection, verify, collectionProfile{ID: actorID}, logger)
+	httpapi.RegisterPublicCatalog(server, services.NewPublic(repositories.NewPublicStore(app)))
 	denied := httptest.NewRequest(http.MethodPost, "/api/v1/operations/catalog/offers/"+unlinkedID.Hex()+"/collections", nil)
 	denied.Header.Set("Authorization", "Bearer manager")
 	denied.Header.Set("Idempotency-Key", requestID)

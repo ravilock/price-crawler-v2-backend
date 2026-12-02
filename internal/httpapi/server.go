@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/labstack/echo/v5"
+	"github.com/ravilock/price-crawler-v2-backend/internal/httpresponse"
 )
 
 type errorResponse struct {
@@ -25,6 +26,14 @@ type errorResponse struct {
 func New(probe func(context.Context) error, logger *slog.Logger) *echo.Echo {
 	server := echo.NewWithConfig(echo.Config{Logger: logger, Validator: requestValidator{validate: validator.New()}})
 	server.HTTPErrorHandler = func(c *echo.Context, err error) {
+		var response *httpresponse.Error
+		if errors.As(err, &response) {
+			if response.Status >= 500 {
+				logger.Error("HTTP request failed", "status", response.Status)
+			}
+			_ = c.JSON(response.Status, response.Body)
+			return
+		}
 		status := http.StatusInternalServerError
 		var httpErr echo.HTTPStatusCoder
 		if errors.As(err, &httpErr) && httpErr.StatusCode() >= 400 && httpErr.StatusCode() < 600 {
@@ -45,9 +54,9 @@ func New(probe func(context.Context) error, logger *slog.Logger) *echo.Echo {
 		c.Response().Header().Set("Cache-Control", "no-store")
 		if err := probe(ctx); err != nil {
 			logger.Warn("API readiness check failed", "check", err)
-			return c.JSON(http.StatusServiceUnavailable, errorResponse{
+			return &httpresponse.Error{Status: http.StatusServiceUnavailable, Body: errorResponse{
 				Code: "unavailable", Message: "Service unavailable",
-			})
+			}}
 		}
 		return c.JSON(http.StatusOK, map[string]string{"status": "ready"})
 	})
@@ -62,7 +71,7 @@ func RegisterPublicReadiness(server *echo.Echo, probe func(context.Context) erro
 		c.Response().Header().Set("Cache-Control", "no-store")
 		if err := probe(ctx); err != nil {
 			logger.Warn("Public readiness check failed")
-			return c.JSON(http.StatusServiceUnavailable, errorResponse{Code: "unavailable", Message: "Service unavailable"})
+			return &httpresponse.Error{Status: http.StatusServiceUnavailable, Body: errorResponse{Code: "unavailable", Message: "Service unavailable"}}
 		}
 		return c.JSON(http.StatusOK, map[string]string{"status": "ready"})
 	})

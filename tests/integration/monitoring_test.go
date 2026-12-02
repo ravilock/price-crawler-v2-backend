@@ -59,12 +59,14 @@ func TestLiveMonitorings(t *testing.T) {
 	for _, role := range []string{"visitor", "invalid", "end_user", "manager", "admin"} {
 		t.Run(role, func(t *testing.T) {
 			token, status := "", http.StatusUnauthorized
+			var subject string
 			switch role {
 			case "visitor":
 			case "invalid":
 				token = "malformed-token"
 			default:
 				user := kc.provisionUser(t)
+				subject = user.subject
 				roles.assignOnly(t, user, role)
 				token, status = kc.signIn(t, user), http.StatusForbidden
 			}
@@ -73,6 +75,11 @@ func TestLiveMonitorings(t *testing.T) {
 				{"GET", missingPath, ""}, {"PATCH", missingPath, `{"active":false}`}, {"DELETE", missingPath, ""},
 			} {
 				request(t, token, attempt.method, attempt.path, attempt.body, status)
+			}
+			if subject != "" {
+				count, err := profiles.CountDocuments(t.Context(), bson.M{"keycloak_subject": subject})
+				require.NoError(t, err)
+				require.Zero(t, count)
 			}
 		})
 	}

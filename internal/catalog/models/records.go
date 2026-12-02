@@ -1,0 +1,60 @@
+package models
+
+import (
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+type Variant struct {
+	Description string `json:"description" bson:"description"`
+}
+
+type Packaging struct {
+	Description string `json:"description" bson:"description"`
+	UnitCount   int32  `json:"unitCount" bson:"unit_count"`
+}
+
+type ProductRecord struct {
+	ID        bson.ObjectID `bson:"_id"`
+	Title     string        `bson:"title_normalized"`
+	Brand     string        `bson:"brand"`
+	Model     string        `bson:"model"`
+	GTIN      string        `bson:"gtin"`
+	Variant   Variant       `bson:"variant"`
+	Packaging Packaging     `bson:"packaging"`
+}
+
+type LinkRecord struct {
+	ProductID         bson.ObjectID `bson:"product_id"`
+	EvidenceMethod    string        `bson:"evidence_method"`
+	EvidenceReference string        `bson:"evidence_reference"`
+	ActorID           bson.ObjectID `bson:"actor_id"`
+	VerifiedAt        time.Time     `bson:"verified_at"`
+	GTIN              string        `bson:"gtin,omitempty"`
+	Brand             string        `bson:"brand,omitempty"`
+	Model             string        `bson:"model,omitempty"`
+}
+
+type OfferRecord struct {
+	ID       bson.ObjectID `bson:"_id"`
+	SourceID string        `bson:"source_id"`
+	URL      string        `bson:"normalized_url"`
+	Link     *LinkRecord   `bson:"link"`
+}
+
+type SourceRecord struct {
+	ID                     string   `bson:"_id"`
+	Host                   string   `bson:"host"`
+	Scope                  string   `bson:"scope"`
+	Name                   string   `bson:"store_name"`
+	Category               string   `bson:"category"`
+	Active                 bool     `bson:"active"`
+	Limit                  int32    `bson:"active_offer_limit"`
+	AllowedPaths           []string `bson:"allowed_paths"`
+	AllowedQueryParameters []string `bson:"allowed_query_parameters"`
+	SampleURLs             []string `bson:"sample_urls"`
+	MinimumIntervalSeconds int32    `bson:"minimum_interval_seconds"`
+	RedirectHosts          []string `bson:"redirect_hosts"`
+	AdapterVersion         string   `bson:"adapter_version"`
+}

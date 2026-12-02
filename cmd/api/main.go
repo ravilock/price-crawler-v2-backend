@@ -15,13 +15,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
+	cataloghandlers "github.com/ravilock/price-crawler-v2-backend/internal/catalog/handlers"
+	catalogrepositories "github.com/ravilock/price-crawler-v2-backend/internal/catalog/repositories"
+	catalogservices "github.com/ravilock/price-crawler-v2-backend/internal/catalog/services"
 	"github.com/ravilock/price-crawler-v2-backend/internal/httpapi"
 	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
 	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/handlers"
 	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/repositories"
 	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/services"
-	"github.com/ravilock/price-crawler-v2-backend/internal/profile"
+	profilerepositories "github.com/ravilock/price-crawler-v2-backend/internal/profile/repositories"
+	profileservices "github.com/ravilock/price-crawler-v2-backend/internal/profile/services"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -116,10 +119,16 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	router := httpapi.New(probe, logger)
 	httpapi.RegisterPublicReadiness(router, publicProbe, logger)
-	httpapi.RegisterPublicCatalog(router, catalog.NewPublicStore(database))
-	profiles := profile.NewStore(database)
-	httpapi.RegisterOperatorProducts(router, catalog.NewPublicStore(database), verifier.Verify, profiles, logger)
-	httpapi.RegisterOperatorCollections(router, catalog.NewCollectionService(database), verifier.Verify, profiles, logger)
+	publicHandler := cataloghandlers.NewPublic(catalogservices.NewPublic(catalogrepositories.NewPublicStore(database)))
+	httpapi.RegisterPublicCatalogHandler(router, publicHandler)
+	profiles := profileservices.New(profilerepositories.NewStore(database))
+	operatorHandler := cataloghandlers.NewOperatorProducts(catalogservices.NewOperator(catalogrepositories.NewPublicStore(database)))
+	collectionStore := catalogrepositories.NewCollection(database)
+	sourceStore := catalogrepositories.NewSource(database)
+	publicationStore := catalogrepositories.NewPublication(database, nil)
+	collectionHandler := cataloghandlers.NewOperatorCollections(catalogservices.NewCollectionService(collectionStore, sourceStore, publicationStore))
+	httpapi.RegisterOperatorProductsHandler(router, operatorHandler, verifier.Verify, profiles, logger)
+	httpapi.RegisterOperatorCollectionsHandler(router, collectionHandler, verifier.Verify, profiles, logger)
 	httpapi.RegisterProfileEndpoints(router, verifier.Verify, profiles, logger)
 	monitoringService := services.New(repositories.NewStore(database))
 	monitoringHandler := handlers.NewMonitoringHandler(monitoringService, logger)

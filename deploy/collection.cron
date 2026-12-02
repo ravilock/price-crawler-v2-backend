@@ -1,0 +1,4 @@
+SHELL=/bin/bash
+TZ=UTC
+*/5 * * * * root /usr/sbin/runuser -u nobody -- /usr/local/bin/cron-scan scan-discovery >> /proc/1/fd/1 2>> /proc/1/fd/2
+*/5 * * * * root /usr/sbin/runuser -u nobody -- /usr/local/bin/cron-scan scan-offers >> /proc/1/fd/1 2>> /proc/1/fd/2

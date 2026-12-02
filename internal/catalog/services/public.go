@@ -1,0 +1,79 @@
+package services
+
+import (
+	"context"
+	"time"
+
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/assemblers"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+type PublicRepository interface {
+	ListProducts(context.Context, string, int) (catalog.ProductPage, error)
+	History(context.Context, string, string, int) (catalog.HistoryPage, error)
+	ComparisonRows(context.Context, bson.ObjectID) ([]models.ComparisonRow, error)
+}
+
+type Public struct{ repository PublicRepository }
+
+func NewPublic(repository PublicRepository) *Public { return &Public{repository: repository} }
+
+func (s *Public) ListProducts(ctx context.Context, cursor string, limit int) (catalog.ProductPage, error) {
+	return s.repository.ListProducts(ctx, cursor, limit)
+}
+
+func (s *Public) History(ctx context.Context, product, cursor string, limit int) (catalog.HistoryPage, error) {
+	return s.repository.History(ctx, product, cursor, limit)
+}
+
+func (s *Public) Compare(ctx context.Context, product string, now time.Time) (catalog.Comparison, error) {
+	id, err := bson.ObjectIDFromHex(product)
+	if err != nil {
+		return catalog.Comparison{}, catalog.ErrInvalidInput
+	}
+	rows, err := s.repository.ComparisonRows(ctx, id)
+	if err != nil {
+		return catalog.Comparison{}, err
+	}
+	if len(rows) == 0 {
+		return catalog.Comparison{}, catalog.ErrNotFound
+	}
+	return compareRows(rows, now), nil
+}
+
+func compareRows(rows []models.ComparisonRow, now time.Time) catalog.Comparison {
+	result := catalog.Comparison{Offers: []catalog.OfferSummary{}, BestOfferIDs: []string{}}
+	if len(rows) == 0 {
+		return result
+	}
+	result.Product = assemblers.Product(rows[0])
+	seen := make(map[bson.ObjectID]bool)
+	var lowest int64
+	for _, row := range rows {
+		if seen[row.OfferID] {
+			continue
+		}
+		seen[row.OfferID] = true
+		collected := row.CollectedAt.UTC()
+		current := now.Before(collected.Add(24 * time.Hour))
+		freshness := "expired"
+		if current {
+			freshness = "current"
+		}
+		eligible := current && !collected.After(now) && row.Availability == "available" && row.PriceCents != nil
+		offer := assemblers.Offer(row, freshness, eligible)
+		result.Offers = append(result.Offers, offer)
+		if !eligible {
+			continue
+		}
+		if len(result.BestOfferIDs) == 0 || offer.Price.AmountCents < lowest {
+			lowest = offer.Price.AmountCents
+			result.BestOfferIDs = []string{offer.ID}
+		} else if offer.Price.AmountCents == lowest {
+			result.BestOfferIDs = append(result.BestOfferIDs, offer.ID)
+		}
+	}
+	return result
+}

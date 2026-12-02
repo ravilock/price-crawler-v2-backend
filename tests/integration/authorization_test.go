@@ -31,6 +31,8 @@ func TestLiveProfileAuthorization(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 		require.Equal(t, "Bearer", resp.Header.Get("WWW-Authenticate"))
+		require.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+		require.Contains(t, resp.Header.Get("Content-Type"), "application/json")
 		require.True(t, json.Valid(body), "expected a JSON denial")
 		var denial map[string]string
 		require.True(t, json.Unmarshal(body, &denial) == nil, "expected safe denial fields")

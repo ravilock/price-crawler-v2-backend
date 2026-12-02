@@ -3,6 +3,7 @@ package handlers_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -87,6 +88,16 @@ func TestCreateMonitoring(t *testing.T) {
 		response := f.request(service, nil, http.MethodPost, "/api/v1/monitorings", f.createBody())
 
 		require.Equal(t, http.StatusServiceUnavailable, response.Code)
+	})
+
+	t.Run("maps wrapped duplicate errors", func(t *testing.T) {
+		f := newMonitoringFixture()
+		service := monitoringServiceStub{create: func(context.Context, bson.ObjectID, bson.ObjectID) (models.Record, error) {
+			return models.Record{}, fmt.Errorf("private detail: %w", monitoring.ErrDuplicate)
+		}}
+		response := f.request(service, nil, http.MethodPost, "/api/v1/monitorings", f.createBody())
+		require.Equal(t, http.StatusConflict, response.Code)
+		require.NotContains(t, response.Body.String(), "private detail")
 	})
 }
 
