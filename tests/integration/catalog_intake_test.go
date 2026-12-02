@@ -120,7 +120,7 @@ func TestOfferRegistrationCapacity(t *testing.T) {
 	require.NotEmpty(t, page.Items)
 	sources, err := store.ListSources(t.Context(), "", 100)
 	require.NoError(t, err)
-	require.Contains(t, sources.Items, catalog.OperatorSource{ID: sourceID, Name: "Controlled", Category: "test"})
+	require.Contains(t, sources.Items, catalog.OperatorSource{ID: sourceID, Name: "Controlled", Category: "test", ActiveOfferLimit: 1, State: "active"})
 }
 
 func TestCatalogLinkIntake(t *testing.T) {
