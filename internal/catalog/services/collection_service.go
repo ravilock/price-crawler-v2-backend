@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -34,15 +35,21 @@ type CollectionService struct {
 	repository   collectionRepository
 	publications publicationRepository
 	gate         *sourceGate
+	domains      domainClaimRepository
 	mu           sync.Mutex
 	activityMu   sync.Mutex
 	recovering   map[string]bool
 	now          func() time.Time
 	client       func(sourceDocument, string) (*http.Client, string, error)
+	logOutput    io.Writer
 }
 
-func NewCollectionService(repository collectionRepository, source sourceRepository, publications publicationRepository) *CollectionService {
-	return &CollectionService{repository: repository, publications: publications, gate: &sourceGate{repository: source}, now: func() time.Time { return time.Now().UTC() }, client: newSourceClient}
+func NewCollectionService(repository collectionRepository, source sourceRepository, publications publicationRepository, domains domainClaimRepository) *CollectionService {
+	return &CollectionService{repository: repository, publications: publications, gate: &sourceGate{repository: source}, domains: domains, now: func() time.Time { return time.Now().UTC() }, client: newSourceClient, logOutput: os.Stderr}
+}
+
+func (s *CollectionService) logEvent(event storeLogEvent) {
+	writeStoreLog(s.logOutput, event)
 }
 
 func (s *CollectionService) active(sourceID, requestID string) bool {
@@ -248,9 +255,16 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 	}
 	interval := time.Duration(source.MinimumIntervalSeconds) * time.Second
 	started := s.now().UTC()
-	if err := s.gate.begin(ctx, source.ID, requestID, interval, 4*time.Second, started); err != nil {
-		s.mu.Unlock()
+	admissionFailure := func(startedAt time.Time, err error) (CollectionResult, error) {
+		event := storeLogEvent{Stage: storeStageAPIAdmission, Source: source.ID, Domain: requestSource.Host, Operation: storeOperationCollection, RequestID: requestID, OfferID: offerID.Hex(), Time: startedAt, Duration: time.Since(startedAt), Outcome: storeOutcomeDenied}
 		var denial *sourceAdmissionError
+		if errors.As(err, &denial) {
+			event.RetryAt = denial.RetryAt
+			if denial.Code == "source_paused" {
+				event.Outcome = storeOutcomeBlocked
+			}
+		}
+		s.logEvent(event)
 		if errors.As(err, &denial) {
 			issue := &CollectionError{Code: denial.Code}
 			if !denial.RetryAt.IsZero() {
@@ -261,25 +275,76 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 		}
 		return result, &CollectionError{Code: "temporarily_unavailable"}
 	}
+	if err := s.gate.begin(ctx, source.ID, requestID, interval, 4*time.Second, started); err != nil {
+		s.mu.Unlock()
+		return admissionFailure(started, err)
+	}
 	blocked := false
 	requestStarted := false
 	outcomeSaved := false
 	redirectURL := ""
 	var retryAt time.Time
+	var requestLog *storeLogEvent
+	defer func() {
+		if requestLog == nil {
+			return
+		}
+		requestLog.Duration = time.Since(requestLog.Time)
+		requestLog.RetryAt = retryAt
+		if blocked {
+			requestLog.Outcome = storeOutcomeBlocked
+		} else if redirectURL != "" {
+			requestLog.Outcome = storeOutcomeRedirect
+		} else if returned == nil {
+			requestLog.Outcome = storeOutcomeSuccess
+		}
+		s.logEvent(*requestLog)
+	}()
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		var err error
 		if requestStarted {
-			err = s.gate.finish(cleanup, source.ID, requestID, started, interval, blocked, retryAt)
+			// The domain record owns blocks when shared admission is active.
+			// Keep the source block only for the legacy path with no domain.
+			sourceBlocked := blocked && s.domains == nil
+			err = s.gate.finish(cleanup, source.ID, requestID, started, interval, sourceBlocked, retryAt)
 		} else {
-			err = s.gate.cancel(cleanup, source.ID, requestID, started)
+			err = s.gate.cancel(cleanup, source.ID, requestID, time.Now().UTC())
 		}
 		// A saved outcome remains valid if admission cleanup fails.
 		if err != nil && !outcomeSaved {
 			returned = &CollectionError{Code: "temporarily_unavailable"}
 		}
 	}()
+	requestContext := ctx
+	if s.domains != nil {
+		admissionStarted := time.Now().UTC()
+		var domainRequest *domainRequest
+		requestContext, domainRequest, err = beginDomainRequest(ctx, s.domains, requestSource.Host, requestID, interval, 4*time.Second)
+		if err != nil {
+			s.mu.Unlock()
+			return admissionFailure(admissionStarted, err)
+		}
+		s.logEvent(storeLogEvent{Stage: storeStageAPIAdmission, Source: source.ID, Domain: requestSource.Host, Operation: storeOperationCollection, RequestID: requestID, OfferID: offerID.Hex(), Time: admissionStarted, Duration: time.Since(admissionStarted), Outcome: storeOutcomeAllowed})
+		released := false
+		defer func() {
+			if released {
+				return
+			}
+			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			blockID, reason := "", ""
+			if blocked {
+				blockID, reason = requestID, "source_blocked"
+			}
+			finished, finishErr := domainRequest.finish(cleanup, blockID, reason, retryAt)
+			released = true
+			if (finishErr != nil || !finished) && !outcomeSaved {
+				returned = &CollectionError{Code: "temporarily_unavailable"}
+			}
+		}()
+	}
 	err = s.repository.CreateAttempt(ctx, requestID, offerID, source.ID, actorID, started)
 	s.mu.Unlock()
 	if err != nil {
@@ -303,17 +368,19 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 		outcomeSaved = true
 		return result, &CollectionError{Code: code}
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	request, err := http.NewRequestWithContext(requestContext, http.MethodGet, address, nil)
 	if err != nil {
 		return fail("source_unreachable", "source_unreachable")
 	}
 	started = s.now().UTC()
 	requestStarted = true
+	requestLog = &storeLogEvent{Stage: storeStageAPIRequest, Source: source.ID, Domain: requestSource.Host, Operation: storeOperationCollection, RequestID: requestID, OfferID: offerID.Hex(), Time: time.Now().UTC(), DestinationHost: requestSource.Host, Outcome: storeOutcomeFailed}
 	response, err := client.Do(request)
 	if err != nil {
 		return fail("source_unreachable", "source_unreachable")
 	}
 	defer func() { _ = response.Body.Close() }()
+	requestLog.HTTPStatus = response.StatusCode
 	failBlocked := func() (CollectionResult, error) {
 		if retryAt.Before(started.Add(interval)) {
 			retryAt = started.Add(interval)

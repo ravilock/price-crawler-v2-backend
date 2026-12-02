@@ -51,8 +51,8 @@ func (r *Source) MarkUnresolved(ctx context.Context, source, admission string, r
 }
 
 func (r *Source) Reserve(ctx context.Context, source, request string, now, next time.Time) (bool, error) {
-	filter := bson.M{"_id": source, "admission_request_id": bson.M{"$exists": false}, "block_reason": bson.M{"$exists": false}, "next_start_at": bson.M{"$lte": now}}
-	reservation := bson.M{"admission_request_id": request, "next_start_at": next, "updated_at": now}
+	filter := bson.M{"_id": source, "block_id": bson.M{"$exists": false}, "block_reason": bson.M{"$exists": false}, "next_start_at": bson.M{"$lte": now}, "$or": bson.A{bson.M{"admission_request_id": bson.M{"$exists": false}}, bson.M{"lease_expires_at": bson.M{"$lte": now}}}}
+	reservation := bson.M{"admission_request_id": request, "lease_expires_at": next, "last_start_at": now, "next_start_at": next, "updated_at": now}
 	result, err := r.states.UpdateOne(ctx, filter, bson.M{"$set": reservation})
 	return err == nil && result.MatchedCount == 1, err
 }
@@ -63,15 +63,15 @@ func (r *Source) Finish(ctx context.Context, source, request string, next, updat
 	if blocked {
 		fields["block_id"], fields["block_reason"], fields["retry_at"] = request, "source_blocked", retry
 	} else {
-		update["$unset"] = bson.M{"admission_request_id": ""}
+		update["$unset"] = bson.M{"admission_request_id": "", "lease_expires_at": ""}
 	}
-	result, err := r.states.UpdateOne(ctx, bson.M{"_id": source, "admission_request_id": request}, update)
+	result, err := r.states.UpdateOne(ctx, bson.M{"_id": source, "admission_request_id": request, "lease_expires_at": bson.M{"$gt": updated}, "block_id": bson.M{"$exists": false}, "block_reason": bson.M{"$exists": false}}, update)
 	return err == nil && result.MatchedCount == 1, err
 }
 
 func (r *Source) Cancel(ctx context.Context, source, request string, now time.Time) (bool, error) {
-	filter := bson.M{"_id": source, "admission_request_id": request}
-	update := bson.M{"$set": bson.M{"next_start_at": now, "updated_at": now}, "$unset": bson.M{"admission_request_id": ""}}
+	filter := bson.M{"_id": source, "admission_request_id": request, "lease_expires_at": bson.M{"$gt": now}, "block_id": bson.M{"$exists": false}, "block_reason": bson.M{"$exists": false}}
+	update := bson.M{"$set": bson.M{"next_start_at": now, "updated_at": now}, "$unset": bson.M{"admission_request_id": "", "lease_expires_at": ""}}
 	result, err := r.states.UpdateOne(ctx, filter, update)
 	return err == nil && result.MatchedCount == 1, err
 }

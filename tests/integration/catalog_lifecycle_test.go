@@ -83,6 +83,8 @@ func TestCatalogRestartRecovery(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, "%s", data)
 		return data
 	}
+	statusPath := "/operations/catalog/offers/" + offer.Hex() + "/collections/" + keys[0]
+	statusBefore := request("GET", statusPath, "")
 	historyPath := "/catalog/products/" + product.Hex() + "/history"
 	before := request("GET", historyPath, "")
 	var savedOffer bson.M
@@ -95,6 +97,10 @@ func TestCatalogRestartRecovery(t *testing.T) {
 	t.Logf("before restart: monitorings=%s,%s owners=%s,%s link_product=%s", monitorIDs[0].Hex(), monitorIDs[1].Hex(), savedMonitors[0]["owner_id"].(bson.ObjectID).Hex(), savedMonitors[1]["owner_id"].(bson.ObjectID).Hex(), product.Hex())
 	dir := requiredSetting(t, "STACK_DIR")
 	project := os.Getenv("COMPOSE_PROJECT_NAME")
+	upgrade := exec.CommandContext(ctx, "bash", filepath.Join(dir, "scripts", "db.sh"), "init")
+	upgradeOutput, upgradeErr := upgrade.CombinedOutput()
+	require.NoError(t, upgradeErr, "%s", upgradeOutput)
+	require.JSONEq(t, string(statusBefore), string(request("GET", statusPath, "")))
 	require.True(t, strings.HasPrefix(project, "price-crawler-integration-"))
 	args := []string{"compose", "--env-file", filepath.Join(dir, ".env.example"), "--project-directory", dir, "-p", project, "-f", filepath.Join(dir, "docker-compose.yaml"), "restart", "api"}
 	output, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
@@ -109,6 +115,7 @@ func TestCatalogRestartRecovery(t *testing.T) {
 	}, 60*time.Second, time.Second)
 	client = &http.Client{Timeout: 10 * time.Second}
 	require.JSONEq(t, string(before), string(request("GET", historyPath, "")))
+	require.JSONEq(t, string(statusBefore), string(request("GET", statusPath, "")))
 	var afterOffer bson.M
 	require.NoError(t, db.Collection("catalog_offers").FindOne(ctx, bson.M{"_id": offer}).Decode(&afterOffer))
 	require.Equal(t, savedOffer, afterOffer)

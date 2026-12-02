@@ -49,7 +49,7 @@ func TestSourceGatePersistence(t *testing.T) {
 	sourceID := "gate-integration-test"
 	t.Cleanup(func() {
 		_, _ = admin.Collection("collection_attempts").DeleteMany(context.Background(), bson.M{"source_id": sourceID})
-		_, _ = admin.Collection("source_request_state").DeleteMany(context.Background(), bson.M{"_id": bson.M{"$in": bson.A{sourceID, sourceID + "-late", sourceID + "-missing"}}})
+		_, _ = admin.Collection("source_request_state").DeleteMany(context.Background(), bson.M{"_id": bson.M{"$in": bson.A{sourceID, sourceID + "-late", sourceID + "-missing", sourceID + "-expired"}}})
 	})
 	gate := &sourceGate{repository: repositories.NewSource(app)}
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -67,6 +67,8 @@ func TestSourceGatePersistence(t *testing.T) {
 	require.NoError(t, gate.begin(t.Context(), sourceID, secondID, interval, time.Second, now.Add(interval)))
 	longRetry := now.Add(2 * time.Hour)
 	_, err = admin.Collection("collection_attempts").InsertOne(t.Context(), bson.M{"_id": secondID, "offer_id": bson.NewObjectID(), "source_id": sourceID, "actor_id": bson.NewObjectID(), "started_at": now, "status": "failed", "error_code": "source_paused", "reason": "source_blocked", "retry_at": longRetry})
+	require.NoError(t, err)
+	_, err = admin.Collection("source_request_state").UpdateOne(t.Context(), bson.M{"_id": sourceID}, bson.M{"$unset": bson.M{"lease_expires_at": ""}})
 	require.NoError(t, err)
 	restarted := &sourceGate{repository: repositories.NewSource(app)}
 	err = restarted.begin(t.Context(), sourceID, "third", interval, time.Second, now.Add(30*time.Second))
@@ -99,8 +101,13 @@ func TestSourceGatePersistence(t *testing.T) {
 	require.NoError(t, gate.begin(t.Context(), missingSource, "missing", interval, time.Second, now))
 	err = restarted.begin(t.Context(), missingSource, "retry", interval, time.Second, now.Add(time.Second))
 	require.ErrorAs(t, err, &denied)
-	require.Equal(t, "source_paused", denied.Code)
+	require.Equal(t, "source_busy", denied.Code)
 	require.Equal(t, now.Add(11*time.Second), denied.RetryAt)
+	expiredSource := sourceID + "-expired"
+	require.NoError(t, gate.begin(t.Context(), expiredSource, "old", interval, time.Second, now))
+	require.NoError(t, restarted.begin(t.Context(), expiredSource, "new", interval, time.Second, now.Add(12*time.Second)))
+	require.Error(t, gate.finish(t.Context(), expiredSource, "old", now, interval, false, time.Time{}))
+	require.NoError(t, restarted.finish(t.Context(), expiredSource, "new", now.Add(12*time.Second), interval, false, time.Time{}))
 }
 
 func TestSourceClientStopsRedirect(t *testing.T) {
@@ -287,7 +294,7 @@ func TestControlledCollection(t *testing.T) {
 	require.NoError(t, err)
 	_, err = admin.Collection("catalog_offers").InsertOne(t.Context(), bson.M{"_id": offerID, "source_id": sourceID, "normalized_url": store.URL + "/products/1", "active": true, "created_at": now, "updated_at": now, "link": bson.M{"product_id": productID, "evidence_method": "gtin", "evidence_reference": "test", "actor_id": actorID, "verified_at": now, "gtin": "00012345600012"}})
 	require.NoError(t, err)
-	service := NewCollectionService(repositories.NewCollection(app), repositories.NewSource(app), repositories.NewPublication(app, nil))
+	service := NewCollectionService(repositories.NewCollection(app), repositories.NewSource(app), repositories.NewPublication(app, nil), nil)
 	service.now = func() time.Time { return now }
 	first, err := service.Collect(t.Context(), offerID.Hex(), "10000000-0000-4000-8000-000000000021", actorID)
 	require.NoError(t, err)
@@ -486,7 +493,7 @@ func TestSavedOutcomeSurvivesWriteErrors(t *testing.T) {
 	require.NoError(t, err)
 	_, err = admin.Collection("catalog_offers").InsertOne(t.Context(), bson.M{"_id": offerID, "source_id": sourceID, "normalized_url": store.URL + "/products/1", "active": true, "created_at": now, "updated_at": now, "link": bson.M{"product_id": productID, "evidence_method": "gtin", "evidence_reference": "test", "actor_id": actorID, "verified_at": now, "gtin": "00012345600012"}})
 	require.NoError(t, err)
-	service := NewCollectionService(repositories.NewCollection(app), repositories.NewSource(app), repositories.NewPublication(app, nil))
+	service := NewCollectionService(repositories.NewCollection(app), repositories.NewSource(app), repositories.NewPublication(app, nil), nil)
 	service.now = func() time.Time { return now }
 	first, err := service.Collect(t.Context(), offerID.Hex(), ids[0].(string), actorID)
 	require.NoError(t, err)
@@ -547,4 +554,84 @@ func TestSavedOutcomeSurvivesWriteErrors(t *testing.T) {
 	require.ErrorAs(t, err, &issue)
 	require.Equal(t, "source_data_invalid", issue.Code)
 	require.Equal(t, "failed", failed.Status)
+}
+
+func TestDomainAdmissionClaims(t *testing.T) {
+	app, admin := catalogTestDatabases(t)
+	claims := repositories.NewDomainAdmission(app)
+	domain := "admission-claims.example"
+	t.Cleanup(func() {
+		_, _ = admin.Collection("domain_request_state").DeleteOne(context.Background(), bson.M{"_id": domain})
+	})
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	claimed, err := claims.Claim(t.Context(), domain, "one", now, now.Add(5*time.Second), now.Add(15*time.Second))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	claimed, err = claims.Claim(t.Context(), domain, "two", now.Add(4*time.Second), now.Add(9*time.Second), now.Add(19*time.Second))
+	require.NoError(t, err)
+	require.False(t, claimed)
+	claimed, err = claims.Claim(t.Context(), domain, "two", now.Add(15*time.Second), now.Add(20*time.Second), now.Add(30*time.Second))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	finished, err := claims.Finish(t.Context(), domain, "one", now.Add(16*time.Second), "", "", time.Time{})
+	require.NoError(t, err)
+	require.False(t, finished)
+	finished, err = claims.Finish(t.Context(), domain, "two", now.Add(16*time.Second), "block-two", "source_blocked", now.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, finished)
+	claimed, err = claims.Claim(t.Context(), domain, "three", now.Add(time.Minute), now.Add(65*time.Second), now.Add(75*time.Second))
+	require.NoError(t, err)
+	require.False(t, claimed)
+	cleared, err := claims.Clear(t.Context(), domain, "block-two", now.Add(30*time.Second))
+	require.NoError(t, err)
+	require.False(t, cleared)
+	cleared, err = claims.Clear(t.Context(), domain, "wrong-block", now.Add(time.Minute))
+	require.NoError(t, err)
+	require.False(t, cleared)
+	cleared, err = claims.Clear(t.Context(), domain, "block-two", now.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, cleared)
+	claimed, err = claims.Claim(t.Context(), domain, "three", now.Add(time.Minute), now.Add(65*time.Second), now.Add(75*time.Second))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	_, err = admin.Collection("domain_request_state").UpdateOne(t.Context(), bson.M{"_id": domain}, bson.M{"$set": bson.M{"block_id": "admin-block", "block_reason": "source_blocked"}})
+	require.NoError(t, err)
+	finished, err = claims.Finish(t.Context(), domain, "three", now.Add(61*time.Second), "", "", time.Time{})
+	require.NoError(t, err)
+	require.False(t, finished)
+	var state sourceRequestState
+	require.NoError(t, admin.Collection("domain_request_state").FindOne(t.Context(), bson.M{"_id": domain}).Decode(&state))
+	require.Equal(t, "source_blocked", state.BlockReason)
+}
+
+func TestDomainAdmissionConcurrentClaims(t *testing.T) {
+	app, admin := catalogTestDatabases(t)
+	domain := "concurrent-admission.example"
+	t.Cleanup(func() {
+		_, _ = admin.Collection("domain_request_state").DeleteOne(context.Background(), bson.M{"_id": domain})
+	})
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	type result struct {
+		claimed bool
+		err     error
+	}
+	results := make(chan result, 2)
+	start := make(chan struct{})
+	for _, token := range []string{"one", "two"} {
+		go func() {
+			<-start
+			claimed, err := repositories.NewDomainAdmission(app).Claim(t.Context(), domain, token, now, now.Add(5*time.Second), now.Add(15*time.Second))
+			results <- result{claimed, err}
+		}()
+	}
+	close(start)
+	count := 0
+	for range 2 {
+		result := <-results
+		require.NoError(t, result.err)
+		if result.claimed {
+			count++
+		}
+	}
+	require.Equal(t, 1, count)
 }

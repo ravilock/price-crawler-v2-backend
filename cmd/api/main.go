@@ -126,7 +126,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	collectionStore := catalogrepositories.NewCollection(database)
 	sourceStore := catalogrepositories.NewSource(database)
 	publicationStore := catalogrepositories.NewPublication(database, nil)
-	collectionHandler := cataloghandlers.NewOperatorCollections(catalogservices.NewCollectionService(collectionStore, sourceStore, publicationStore))
+	collectionHandler := cataloghandlers.NewOperatorCollections(catalogservices.NewCollectionService(collectionStore, sourceStore, publicationStore, catalogrepositories.NewDomainAdmission(database)))
 	httpapi.RegisterOperatorProductsHandler(router, operatorHandler, verifier.Verify, profiles, logger)
 	httpapi.RegisterOperatorCollectionsHandler(router, collectionHandler, verifier.Verify, profiles, logger)
 	httpapi.RegisterProfileEndpoints(router, verifier.Verify, profiles, logger)

@@ -37,7 +37,7 @@ func TestRecoveryFromSavedObservation(t *testing.T) {
 	require.NoError(t, err)
 	_, err = admin.Collection("source_request_state").InsertOne(ctx, bson.M{"_id": source, "next_start_at": now.Add(time.Hour), "updated_at": now, "block_id": pending, "block_reason": "test"})
 	require.NoError(t, err)
-	service := NewCollectionService(repositories.NewCollection(app), repositories.NewSource(app), repositories.NewPublication(app, nil))
+	service := NewCollectionService(repositories.NewCollection(app), repositories.NewSource(app), repositories.NewPublication(app, nil), nil)
 	var storeClients atomic.Int32
 	service.client = func(sourceDocument, string) (*http.Client, string, error) {
 		storeClients.Add(1)

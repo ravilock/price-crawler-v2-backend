@@ -42,10 +42,16 @@ func admissionDenial(state sourceRequestState, active bool, now time.Time) strin
 		return "source_paused"
 	}
 	if state.AdmissionID != "" {
-		if active {
-			return "source_busy"
+		if !state.LeaseExpiresAt.IsZero() {
+			if now.Before(state.LeaseExpiresAt) {
+				return "source_busy"
+			}
+		} else {
+			if active {
+				return "source_busy"
+			}
+			return "source_paused"
 		}
-		return "source_paused"
 	}
 	if now.Before(state.NextStartAt) {
 		return "source_cooldown"
@@ -161,6 +167,57 @@ func (g *sourceGate) cancel(ctx context.Context, sourceID, requestID string, now
 		return errors.New("source admission changed")
 	}
 	return nil
+}
+
+// domainClaimRepository is the shared admission record for one normalized
+// domain. API and worker processes use the same atomic claim.
+type domainClaimRepository interface {
+	Claim(context.Context, string, string, time.Time, time.Time, time.Time) (bool, error)
+	State(context.Context, string) (models.SourceRequestState, error)
+	Finish(context.Context, string, string, time.Time, string, string, time.Time) (bool, error)
+}
+
+type domainRequest struct {
+	repository domainClaimRepository
+	domain     string
+	token      string
+	cancel     context.CancelFunc
+}
+
+// beginDomainRequest claims one domain slot. The request deadline stays before
+// the lease expiry so a slow request cannot hold the domain past its lease.
+func beginDomainRequest(ctx context.Context, repository domainClaimRepository, domain, token string, interval, limit time.Duration) (context.Context, *domainRequest, error) {
+	if repository == nil || interval < 10*time.Second || limit <= 0 || token == "" {
+		return nil, nil, ErrInvalidInput
+	}
+	now := time.Now().UTC()
+	deadline := now.Add(limit)
+	leaseUntil := deadline.Add(time.Second)
+	claimed, err := repository.Claim(ctx, domain, token, now, leaseUntil, leaseUntil.Add(interval))
+	if err != nil {
+		return nil, nil, err
+	}
+	if !claimed {
+		state, err := repository.State(ctx, domain)
+		if err != nil {
+			return nil, nil, err
+		}
+		denial := &sourceAdmissionError{Code: "source_cooldown", RetryAt: state.NextStartAt}
+		if state.BlockReason != "" {
+			denial.Code, denial.RetryAt = "source_paused", state.RetryAt
+		} else if state.AdmissionID != "" && state.LeaseExpiresAt.After(now) {
+			denial.Code = "source_busy"
+			denial.RetryAt = state.NextStartAt
+		}
+		return nil, nil, denial
+	}
+	requestContext, cancel := context.WithDeadline(ctx, deadline)
+	return requestContext, &domainRequest{repository: repository, domain: domain, token: token, cancel: cancel}, nil
+}
+
+func (r *domainRequest) finish(ctx context.Context, blockID, reason string, retryAt time.Time) (bool, error) {
+	r.cancel()
+	return r.repository.Finish(ctx, r.domain, r.token, time.Now().UTC(), blockID, reason, retryAt)
 }
 
 func publicSourceAddress(address netip.Addr) bool {
