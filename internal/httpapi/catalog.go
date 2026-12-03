@@ -12,6 +12,7 @@ type PublicCatalog = handlers.PublicCatalog
 type OperatorProducts = handlers.OperatorProducts
 type OperatorCollections = handlers.OperatorCollections
 type OperatorDiscovery = handlers.Discovery
+type OperatorJobs = handlers.OperatorJobs
 
 func RegisterPublicCatalog(server *echo.Echo, store PublicCatalog) {
 	RegisterPublicCatalogHandler(server, handlers.NewPublic(store))
@@ -59,4 +60,15 @@ func RegisterOperatorDiscovery(server *echo.Echo, service OperatorDiscovery, ver
 func RegisterOperatorDiscoveryHandler(server *echo.Echo, handler *handlers.DiscoveryHandler, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
 	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
 	group.POST("/sources/:sourceId/discoveries", handler.Request)
+}
+
+func RegisterOperatorJobs(server *echo.Echo, service OperatorJobs, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	RegisterOperatorJobsHandler(server, handlers.NewJobs(service), verify, profiles, logger)
+}
+
+func RegisterOperatorJobsHandler(server *echo.Echo, handler *handlers.JobHandler, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
+	group.POST("/offers/:id/jobs", handler.RequestOfferJob)
+	group.GET("/jobs/:jobId", handler.JobStatus)
+	group.PUT("/offers/:id/reactivation", handler.Reactivate)
 }

@@ -37,12 +37,14 @@ type LinkRecord struct {
 }
 
 type OfferRecord struct {
-	ID       bson.ObjectID `bson:"_id"`
-	SourceID string        `bson:"source_id"`
-	URL      string        `bson:"normalized_url"`
-	Active   bool          `bson:"active"`
-	NextDue  time.Time     `bson:"next_due_at"`
-	Link     *LinkRecord   `bson:"link"`
+	ID                  bson.ObjectID `bson:"_id"`
+	SourceID            string        `bson:"source_id"`
+	URL                 string        `bson:"normalized_url"`
+	Active              bool          `bson:"active"`
+	Paused              bool          `bson:"paused"`
+	ConsecutiveFailures int32         `bson:"failed_cycles"`
+	NextDue             time.Time     `bson:"next_due_at"`
+	Link                *LinkRecord   `bson:"link"`
 }
 
 type SourceRecord struct {

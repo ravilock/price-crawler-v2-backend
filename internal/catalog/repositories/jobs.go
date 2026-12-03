@@ -100,7 +100,7 @@ func (r *Jobs) Claim(ctx context.Context, id, token string, now, leaseUntil time
 		"$or":    bson.A{bson.M{"claim_token": bson.M{"$exists": false}}, bson.M{"lease_expires_at": bson.M{"$lte": now}}},
 	}
 	update := bson.M{
-		"$set": bson.M{"claim_token": token, "lease_expires_at": leaseUntil},
+		"$set": bson.M{"claim_token": token, "lease_expires_at": leaseUntil, "started_at": now.UTC()},
 		"$inc": bson.M{"attempt_count": int32(1)},
 	}
 	var job models.CollectionJob
@@ -109,6 +109,28 @@ func (r *Jobs) Claim(ctx context.Context, id, token string, now, leaseUntil time
 		return models.CollectionJob{}, false, nil
 	}
 	return job, err == nil, err
+}
+
+// RecordRequest counts one store request for the current claim. It returns the
+// new request count, which bounds the FR-006 retry budget.
+func (r *Jobs) RecordRequest(ctx context.Context, id, token string, now time.Time) (int32, bool, error) {
+	if !jobIDPattern.MatchString(id) || !jobTokenPattern.MatchString(token) {
+		return 0, false, catalog.ErrInvalidInput
+	}
+	var saved struct {
+		RequestCount int32 `bson:"request_count"`
+	}
+	err := r.jobs.FindOneAndUpdate(ctx,
+		bson.M{"_id": id, "open": true, "claim_token": token},
+		bson.M{"$inc": bson.M{"request_count": int32(1)}},
+		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&saved)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return saved.RequestCount, true, nil
 }
 
 // SaveRetry stores a later due time. Only the current claim token can write.
@@ -136,6 +158,39 @@ func (r *Jobs) Complete(ctx context.Context, id, token, outcome string, now time
 		"$set":   bson.M{"open": false, "outcome": outcome},
 		"$unset": bson.M{"claim_token": "", "lease_expires_at": ""},
 	}
+	result, err := r.jobs.UpdateOne(ctx, filter, update)
+	return err == nil && result.MatchedCount == 1, err
+}
+
+// SaveRedirect stores an approved redirect target and defers the next request.
+func (r *Jobs) SaveRedirect(ctx context.Context, id, token, redirect string, now, retryAt time.Time) (bool, error) {
+	if !jobIDPattern.MatchString(id) || !jobTokenPattern.MatchString(token) || strings.TrimSpace(redirect) == "" || !retryAt.After(now) {
+		return false, catalog.ErrInvalidInput
+	}
+	filter := bson.M{"_id": id, "open": true, "claim_token": token}
+	update := bson.M{
+		"$set":   bson.M{"due_at": retryAt, "retry_at": retryAt, "redirect_url": redirect, "dispatch_state": models.JobDispatchPending},
+		"$unset": bson.M{"claim_token": "", "lease_expires_at": "", "dispatch_token": "", "dispatch_lease_expires_at": ""},
+	}
+	result, err := r.jobs.UpdateOne(ctx, filter, update)
+	return err == nil && result.MatchedCount == 1, err
+}
+
+// CompleteWith closes the cycle with a final outcome, a safe reason, and the
+// original collection time. Only the current claim token can write it.
+func (r *Jobs) CompleteWith(ctx context.Context, id, token, outcome, reason string, collectedAt, now time.Time) (bool, error) {
+	if !jobIDPattern.MatchString(id) || !jobTokenPattern.MatchString(token) || strings.TrimSpace(outcome) == "" || len(outcome) > 64 || len(reason) > 64 {
+		return false, catalog.ErrInvalidInput
+	}
+	filter := bson.M{"_id": id, "open": true, "claim_token": token}
+	fields := bson.M{"open": false, "outcome": outcome}
+	if reason != "" {
+		fields["reason"] = reason
+	}
+	if !collectedAt.IsZero() {
+		fields["collected_at"] = collectedAt.UTC()
+	}
+	update := bson.M{"$set": fields, "$unset": bson.M{"claim_token": "", "lease_expires_at": ""}}
 	result, err := r.jobs.UpdateOne(ctx, filter, update)
 	return err == nil && result.MatchedCount == 1, err
 }
@@ -180,6 +235,108 @@ func (r *Jobs) MarkDispatched(ctx context.Context, id, token string, now time.Ti
 	}
 	filter := bson.M{"_id": id, "open": true, "dispatch_state": models.JobDispatchSending, "dispatch_token": token}
 	update := bson.M{"$set": bson.M{"dispatch_state": models.JobDispatchSent}, "$unset": bson.M{"dispatch_token": "", "dispatch_lease_expires_at": ""}}
+	result, err := r.jobs.UpdateOne(ctx, filter, update)
+	return err == nil && result.MatchedCount == 1, err
+}
+
+// OpenForTarget reports the open cycle for one operation and target. A scan
+// uses it to avoid a second intent for work that is already saved.
+func (r *Jobs) OpenForTarget(ctx context.Context, operation, target string) (models.CollectionJob, bool, error) {
+	var job models.CollectionJob
+	err := r.jobs.FindOne(ctx, bson.M{"operation": operation, "target": target, "open": true}).Decode(&job)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return models.CollectionJob{}, false, nil
+	}
+	if err != nil {
+		return models.CollectionJob{}, false, err
+	}
+	return job, true, nil
+}
+
+// RecoverableDispatches returns open, due cycles that need delivery. It covers
+// an unsent intent, a due retry, and an expired dispatch lease.
+func (r *Jobs) RecoverableDispatches(ctx context.Context, now time.Time, limit int) ([]models.CollectionJob, error) {
+	if limit < 1 {
+		return nil, catalog.ErrInvalidInput
+	}
+	filter := bson.M{
+		"open":   true,
+		"due_at": bson.M{"$lte": now},
+		"$or": bson.A{
+			bson.M{"dispatch_state": models.JobDispatchPending},
+			bson.M{"dispatch_state": models.JobDispatchSending, "dispatch_lease_expires_at": bson.M{"$lte": now}},
+		},
+	}
+	cursor, err := r.jobs.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "due_at", Value: 1}, {Key: "_id", Value: 1}}).SetLimit(int64(limit)))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+	var jobs []models.CollectionJob
+	err = cursor.All(ctx, &jobs)
+	return jobs, err
+}
+
+// ExpiredClaims returns cycles whose processing lease expired before the owner
+// finished. Recovery redelivers them and finalizes any saved facts.
+func (r *Jobs) ExpiredClaims(ctx context.Context, now time.Time, limit int) ([]models.CollectionJob, error) {
+	if limit < 1 {
+		return nil, catalog.ErrInvalidInput
+	}
+	filter := bson.M{
+		"open":             true,
+		"claim_token":      bson.M{"$exists": true},
+		"lease_expires_at": bson.M{"$lte": now},
+		"dispatch_state":   models.JobDispatchSent,
+	}
+	cursor, err := r.jobs.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "lease_expires_at", Value: 1}, {Key: "_id", Value: 1}}).SetLimit(int64(limit)))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+	var jobs []models.CollectionJob
+	err = cursor.All(ctx, &jobs)
+	return jobs, err
+}
+
+// ResetExpiredClaim clears a stale processing claim and makes the cycle
+// eligible for a new delivery. A live claim is never cleared.
+func (r *Jobs) ResetExpiredClaim(ctx context.Context, id string, now time.Time) (bool, error) {
+	if !jobIDPattern.MatchString(id) {
+		return false, catalog.ErrInvalidInput
+	}
+	filter := bson.M{"_id": id, "open": true, "claim_token": bson.M{"$exists": true}, "lease_expires_at": bson.M{"$lte": now}}
+	update := bson.M{
+		"$set":   bson.M{"dispatch_state": models.JobDispatchPending},
+		"$unset": bson.M{"claim_token": "", "lease_expires_at": ""},
+	}
+	result, err := r.jobs.UpdateOne(ctx, filter, update)
+	return err == nil && result.MatchedCount == 1, err
+}
+
+// ReleaseDispatch returns one failed delivery to the pending state so recovery
+// can send it again. A late publisher confirmation cannot replace the result.
+func (r *Jobs) ReleaseDispatch(ctx context.Context, id, token string, now time.Time) (bool, error) {
+	if !jobIDPattern.MatchString(id) || !jobTokenPattern.MatchString(token) {
+		return false, catalog.ErrInvalidInput
+	}
+	filter := bson.M{"_id": id, "open": true, "dispatch_state": models.JobDispatchSending, "dispatch_token": token}
+	update := bson.M{"$set": bson.M{"dispatch_state": models.JobDispatchPending}, "$unset": bson.M{"dispatch_token": "", "dispatch_lease_expires_at": ""}}
+	result, err := r.jobs.UpdateOne(ctx, filter, update)
+	return err == nil && result.MatchedCount == 1, err
+}
+
+// RequeueUnclaimed returns one undelivered or failed cycle to the pending
+// state when no live worker holds it.
+func (r *Jobs) RequeueUnclaimed(ctx context.Context, id string, now time.Time) (bool, error) {
+	if !jobIDPattern.MatchString(id) {
+		return false, catalog.ErrInvalidInput
+	}
+	filter := bson.M{"_id": id, "open": true, "$or": bson.A{
+		bson.M{"claim_token": bson.M{"$exists": false}},
+		bson.M{"lease_expires_at": bson.M{"$lte": now}},
+	}}
+	update := bson.M{"$set": bson.M{"dispatch_state": models.JobDispatchPending}, "$unset": bson.M{"claim_token": "", "lease_expires_at": "", "dispatch_token": "", "dispatch_lease_expires_at": ""}}
 	result, err := r.jobs.UpdateOne(ctx, filter, update)
 	return err == nil && result.MatchedCount == 1, err
 }

@@ -18,8 +18,18 @@ import (
 )
 
 var errDiscoveryPolicyChanged = errors.New("discovery approval changed")
-var errDiscoveryBlocked = errors.New("discovery request blocked")
 var errDiscoveryRequest = errors.New("discovery request failed")
+
+// discoveryFailure classifies one discovery response for retry, pause, or a
+// terminal end. Under FR-006 a temporary response leaves the cycle open.
+type discoveryFailure struct {
+	class        failureClass
+	reason       string
+	retryAfter   time.Time
+	requestCount int32
+}
+
+func (e *discoveryFailure) Error() string { return e.reason }
 
 // DiscoveryService requests and runs one approved discovery cycle. Worker
 // delivery belongs to the job transport; US1 invokes Run directly.
@@ -96,8 +106,12 @@ func (s *DiscoveryService) Run(ctx context.Context, jobID string) (catalog.Disco
 	if job.Operation != models.JobOperationDiscovery || !job.Open {
 		return discoveryJob(job), nil
 	}
-	token := jobID + ":discovery"
-	_, claimed, err := s.jobs.Claim(ctx, jobID, token, s.now(), s.now().Add(30*time.Second))
+	suffix, err := newUUID()
+	if err != nil {
+		return catalog.DiscoveryJob{}, err
+	}
+	token := jobID + ":" + suffix
+	claimedJob, claimed, err := s.jobs.Claim(ctx, jobID, token, s.now(), s.now().Add(30*time.Second))
 	if err != nil {
 		return catalog.DiscoveryJob{}, err
 	}
@@ -108,9 +122,23 @@ func (s *DiscoveryService) Run(ctx context.Context, jobID string) (catalog.Disco
 		}
 		return discoveryJob(saved), nil
 	}
-	counts, outcome, err := s.discover(ctx, job)
+	counts, outcome, retryAt, err := s.discover(ctx, claimedJob, token)
 	if err != nil {
 		return catalog.DiscoveryJob{}, err
+	}
+	if !retryAt.IsZero() {
+		matched, err := s.jobs.SaveRetry(ctx, job.ID, token, s.now(), retryAt)
+		if err != nil {
+			return catalog.DiscoveryJob{}, err
+		}
+		if !matched {
+			return catalog.DiscoveryJob{}, errors.New("discovery claim changed")
+		}
+		saved, err := s.jobs.Job(ctx, job.ID)
+		if err != nil {
+			return catalog.DiscoveryJob{}, err
+		}
+		return discoveryJob(saved), nil
 	}
 	if outcome == "completed" {
 		matched, err := s.jobs.SaveDiscoveryCounts(ctx, job.ID, token, counts)
@@ -135,32 +163,39 @@ func (s *DiscoveryService) Run(ctx context.Context, jobID string) (catalog.Disco
 	return discoveryJob(saved), nil
 }
 
-func (s *DiscoveryService) discover(ctx context.Context, job models.CollectionJob) (models.DiscoveryCounts, string, error) {
+func (s *DiscoveryService) discover(ctx context.Context, job models.CollectionJob, token string) (models.DiscoveryCounts, string, time.Time, error) {
 	counts := models.DiscoveryCounts{}
 	source, err := s.sources.FindActiveSource(ctx, job.Target)
 	if err != nil {
-		return counts, "approval_changed", nil
+		return counts, "approval_changed", time.Time{}, nil
 	}
 	if !discoveryMatches(job, source) {
-		return counts, "approval_changed", nil
+		return counts, "approval_changed", time.Time{}, nil
 	}
 	seen := make(map[string]bool)
 	for _, entry := range source.EntryURLs {
 		current, err := s.sources.FindActiveSource(ctx, job.Target)
 		if err != nil || !discoveryMatches(job, current) {
-			return counts, "approval_changed", nil
+			return counts, "approval_changed", time.Time{}, nil
 		}
 		normalizedEntry, err := normalizeOfferURL(current, entry)
 		if err != nil {
 			counts.Denied++
 			continue
 		}
-		links, err := s.fetchLinks(ctx, job, current, normalizedEntry)
+		links, err := s.fetchLinks(ctx, job, token, current, normalizedEntry)
 		if err != nil {
-			if errors.Is(err, errDiscoveryPolicyChanged) {
-				return counts, "approval_changed", nil
+			var failure *discoveryFailure
+			if errors.As(err, &failure) {
+				if failure.class == failureRetry && retryAllowed(failure.requestCount) {
+					return counts, "", nextRetryAt(s.now(), job.AttemptCount, failure.retryAfter), nil
+				}
+				return counts, "failed", time.Time{}, nil
 			}
-			return counts, "failed", nil
+			if errors.Is(err, errDiscoveryPolicyChanged) {
+				return counts, "approval_changed", time.Time{}, nil
+			}
+			return counts, "failed", time.Time{}, nil
 		}
 		for _, link := range links {
 			normalized, err := normalizeOfferURL(current, link)
@@ -177,7 +212,7 @@ func (s *DiscoveryService) discover(ctx context.Context, job models.CollectionJo
 				counts.Duplicate++
 				continue
 			} else if !errors.Is(err, catalog.ErrOfferNotFound) {
-				return counts, "failed", err
+				return counts, "failed", time.Time{}, err
 			}
 			lease, err := s.capacity.Reserve(ctx, current.ID, current.Limit)
 			if err != nil {
@@ -185,12 +220,12 @@ func (s *DiscoveryService) discover(ctx context.Context, job models.CollectionJo
 					counts.Denied++
 					continue
 				}
-				return counts, "failed", err
+				return counts, "failed", time.Time{}, err
 			}
 			created, err := s.sources.InsertDiscoveredOffer(ctx, bson.NewObjectID(), current.ID, normalized, s.now())
 			if err != nil {
 				_ = lease.Release(context.Background())
-				return counts, "failed", err
+				return counts, "failed", time.Time{}, err
 			}
 			if !created {
 				_ = lease.Release(ctx)
@@ -198,12 +233,12 @@ func (s *DiscoveryService) discover(ctx context.Context, job models.CollectionJo
 				continue
 			}
 			if err := lease.Commit(ctx); err != nil {
-				return counts, "failed", err
+				return counts, "failed", time.Time{}, err
 			}
 			counts.New++
 		}
 	}
-	return counts, "completed", nil
+	return counts, "completed", time.Time{}, nil
 }
 
 func discoveryMatches(job models.CollectionJob, source sourceDocument) bool {
@@ -228,7 +263,7 @@ func underEntry(entry, candidate string) bool {
 }
 
 // fetchLinks performs one admitted request and returns absolute HTML links.
-func (s *DiscoveryService) fetchLinks(ctx context.Context, job models.CollectionJob, source sourceDocument, entry string) ([]string, error) {
+func (s *DiscoveryService) fetchLinks(ctx context.Context, job models.CollectionJob, token string, source sourceDocument, entry string) ([]string, error) {
 	client, address, err := s.client(source, entry)
 	if err != nil {
 		return nil, errDiscoveryPolicyChanged
@@ -238,15 +273,20 @@ func (s *DiscoveryService) fetchLinks(ctx context.Context, job models.Collection
 	operation := s.discoveryOperation(source.DiscoveryMode)
 	admissionFailure := func(startedAt time.Time, err error) error {
 		event := storeLogEvent{Stage: storeStageAPIAdmission, Source: source.ID, Domain: source.Host, Operation: operation, JobID: job.ID, Time: startedAt, Duration: time.Since(startedAt), Outcome: storeOutcomeDenied}
+		class, reason := failureRetry, "source_unreachable"
+		var retryAfter time.Time
 		var denial *sourceAdmissionError
 		if errors.As(err, &denial) {
 			event.RetryAt = denial.RetryAt
+			reason, retryAfter = denial.Code, denial.RetryAt
 			if denial.Code == "source_paused" {
 				event.Outcome = storeOutcomeBlocked
+				class = failurePause
 			}
 		}
 		s.logEvent(event)
-		return err
+		// A cooldown or busy domain defers the cycle; it does not end it.
+		return &discoveryFailure{class: class, reason: reason, retryAfter: retryAfter}
 	}
 	admissionStarted := s.now().UTC()
 	if err := s.gate.begin(ctx, source.ID, job.ID, interval, 4*time.Second, started); err != nil {
@@ -289,6 +329,11 @@ func (s *DiscoveryService) fetchLinks(ctx context.Context, job models.Collection
 		return nil, errDiscoveryRequest
 	}
 	requestStarted = true
+	// Count only requests that reach the store.
+	requestCount, recorded, err := s.jobs.RecordRequest(ctx, job.ID, token, s.now())
+	if err != nil || !recorded {
+		return nil, &discoveryFailure{class: failureRetry, reason: "source_unreachable"}
+	}
 	requestLog := storeLogEvent{Stage: storeStageAPIRequest, Source: source.ID, Domain: source.Host, Operation: operation, JobID: job.ID, Time: time.Now().UTC(), DestinationHost: source.Host, Outcome: storeOutcomeFailed}
 	defer func() {
 		requestLog.Duration = time.Since(requestLog.Time)
@@ -302,22 +347,26 @@ func (s *DiscoveryService) fetchLinks(ctx context.Context, job models.Collection
 	}()
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, errDiscoveryRequest
+		return nil, &discoveryFailure{class: failureRetry, reason: "source_unreachable", requestCount: requestCount}
 	}
 	defer func() { _ = response.Body.Close() }()
 	requestLog.HTTPStatus = response.StatusCode
 	received := s.now().UTC()
-	blocked, retryAt = sourceBlockResponse(response.StatusCode, response.Header, nil, received)
-	if blocked {
-		return nil, errDiscoveryBlocked
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
+	if readErr != nil || len(body) > 1<<20 {
+		return nil, &discoveryFailure{class: failureRetry, reason: "source_data_invalid", requestCount: requestCount}
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
-	blocked, retryAt = sourceBlockResponse(response.StatusCode, response.Header, body, received)
-	if blocked {
-		return nil, errDiscoveryBlocked
-	}
-	if err != nil || len(body) > 1<<20 || response.StatusCode != http.StatusOK {
-		return nil, errDiscoveryRequest
+	if response.StatusCode != http.StatusOK {
+		// FR-006 retries ordinary throttling and 5xx responses without block
+		// evidence; FR-007 pauses on a block or a CAPTCHA.
+		failure := classifySourceResponse(response.StatusCode, response.Header, body, received)
+		if failure.Class == failurePause {
+			blocked = true
+		}
+		if !failure.RetryAfter.IsZero() {
+			retryAt = failure.RetryAfter
+		}
+		return nil, &discoveryFailure{class: failure.Class, reason: failure.Reason, retryAfter: failure.RetryAfter, requestCount: requestCount}
 	}
 	links, err := discoveryLinks(strings.NewReader(string(body)), address)
 	if err != nil {

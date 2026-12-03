@@ -131,12 +131,27 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	operatorHandler := cataloghandlers.NewOperatorProducts(catalogservices.NewOperator(publicStore, capacity))
 	collectionStore := catalogrepositories.NewCollection(database)
 	publicationStore := catalogrepositories.NewPublication(database, nil)
-	collectionHandler := cataloghandlers.NewOperatorCollections(catalogservices.NewCollectionService(collectionStore, sourceStore, publicationStore, catalogrepositories.NewDomainAdmission(database)))
-	discoveryService := catalogservices.NewDiscoveryService(publicStore, catalogrepositories.NewJobs(database), sourceStore, catalogrepositories.NewDomainAdmission(database), capacity)
+	jobsStore := catalogrepositories.NewJobs(database)
+	collectionService := catalogservices.NewCollectionService(collectionStore, sourceStore, publicationStore, catalogrepositories.NewDomainAdmission(database)).WithJobs(jobsStore, publicStore)
+	collectionHandler := cataloghandlers.NewOperatorCollections(collectionService)
+	discoveryService := catalogservices.NewDiscoveryService(publicStore, jobsStore, sourceStore, catalogrepositories.NewDomainAdmission(database), capacity)
 	discoveryHandler := cataloghandlers.NewDiscovery(discoveryService)
+	dispatcher := catalogservices.NewJobDispatcher(jobsStore, nil)
+	if brokerURL, ok := rabbitURL(); ok {
+		transport, err := catalogservices.DialJobTransport(brokerURL)
+		if err != nil {
+			logger.Warn("broker unavailable; manual jobs await worker recovery", "reason", err)
+		} else {
+			defer func() { _ = transport.Close() }()
+			dispatcher = catalogservices.NewJobDispatcher(jobsStore, transport)
+		}
+	}
+	jobService := catalogservices.NewJobService(jobsStore, publicStore, capacity, dispatcher)
+	jobHandler := cataloghandlers.NewJobs(jobService)
 	httpapi.RegisterOperatorProductsHandler(router, operatorHandler, verifier.Verify, profiles, logger)
 	httpapi.RegisterOperatorCollectionsHandler(router, collectionHandler, verifier.Verify, profiles, logger)
 	httpapi.RegisterOperatorDiscoveryHandler(router, discoveryHandler, verifier.Verify, profiles, logger)
+	httpapi.RegisterOperatorJobsHandler(router, jobHandler, verifier.Verify, profiles, logger)
 	httpapi.RegisterProfileEndpoints(router, verifier.Verify, profiles, logger)
 	monitoringService := services.New(repositories.NewStore(database))
 	monitoringHandler := handlers.NewMonitoringHandler(monitoringService, logger)
@@ -159,6 +174,23 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		defer cancel()
 		return server.Shutdown(shutdown)
 	}
+}
+
+// rabbitURL builds the broker URL from the local configuration. A missing
+// setting leaves manual jobs for the worker recovery scan.
+func rabbitURL() (string, bool) {
+	host := strings.TrimSpace(os.Getenv("RABBITMQ_HOST"))
+	user := strings.TrimSpace(os.Getenv("RABBITMQ_USERNAME"))
+	passwordFile := os.Getenv("RABBITMQ_PASSWORD_FILE")
+	if host == "" || user == "" || passwordFile == "" {
+		return "", false
+	}
+	password, err := os.ReadFile(passwordFile)
+	value := strings.TrimRight(string(password), "\n")
+	if err != nil || strings.TrimSpace(value) == "" {
+		return "", false
+	}
+	return fmt.Sprintf("amqp://%s:%s@%s/", url.QueryEscape(user), url.QueryEscape(value), host), true
 }
 
 func validRealmURL(value string) bool {

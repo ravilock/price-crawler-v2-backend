@@ -36,6 +36,8 @@ type CollectionService struct {
 	publications publicationRepository
 	gate         *sourceGate
 	domains      domainClaimRepository
+	jobs         jobRepository
+	lifecycle    offerLifecycle
 	mu           sync.Mutex
 	activityMu   sync.Mutex
 	recovering   map[string]bool
@@ -162,6 +164,16 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 		return result, &CollectionError{Code: "invalid_input"}
 	}
 	result = CollectionResult{RequestID: requestID, OfferID: offerID.Hex(), Status: "processing"}
+	// Bridge legacy collection work through the same durable intent path. A
+	// terminal legacy result closes the mirrored cycle; queued work stays open.
+	if s.jobs != nil {
+		if _, created, err := s.jobs.Enqueue(ctx, models.JobIntent{
+			ID: requestID, Operation: models.JobOperationOfferCollection, Target: offerID.Hex(),
+			DueAt: s.now(), Origins: []string{"manual"},
+		}, requestID); err == nil && created {
+			defer func() { s.mirrorLegacyJob(context.Background(), requestID, result, returned) }()
+		}
+	}
 	s.mu.Lock()
 	attempt, err := s.repository.Attempt(ctx, requestID, nil)
 	if err == nil {

@@ -14,6 +14,10 @@ type RegisterOffer struct {
 	URL      string `json:"url"`
 }
 
+type ReactivateOffer struct {
+	Reason string `json:"reason" validate:"required"`
+}
+
 func BindBody(c *echo.Context, request any) error {
 	decoder := json.NewDecoder(io.LimitReader(c.Request().Body, 1<<20))
 	decoder.DisallowUnknownFields()

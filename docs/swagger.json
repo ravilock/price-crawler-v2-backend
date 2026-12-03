@@ -688,6 +688,67 @@
                 }
             }
         },
+        "/api/v1/operations/catalog/jobs/{jobId}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the current job and safe retry guidance. A read causes no writes.\nRequires the manager or admin role.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "Read a collection job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job UUID",
+                        "name": "jobId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.CollectionJobView"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/operations/catalog/offers": {
             "get": {
                 "security": [
@@ -1037,6 +1098,89 @@
                 }
             }
         },
+        "/api/v1/operations/catalog/offers/{offerId}/jobs": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Accepts an empty body and a client-generated UUID in Idempotency-Key.\nReturns 202 for new or pending work and 200 for a saved outcome.\nRequires the manager or admin role.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "Request a manual collection job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Offer ObjectId hex string",
+                        "name": "offerId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Client-generated job UUID",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.CollectionJobView"
+                        }
+                    },
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.CollectionJobView"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/operations/catalog/offers/{offerId}/link": {
             "put": {
                 "security": [
@@ -1078,6 +1222,85 @@
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operations/catalog/offers/{offerId}/reactivation": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Accepts a nonblank reason. Clears a pause or uses one available place\nat the current limit to reactivate an inactive offer.\nRequires the manager or admin role.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "Reactivate an offer",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Offer ObjectId hex string",
+                        "name": "offerId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reactivation reason",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.ReactivateOffer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ReactivationResult"
                         }
                     },
                     "400": {
@@ -1430,6 +1653,44 @@
         }
     },
     "definitions": {
+        "catalog.CollectionJobView": {
+            "type": "object",
+            "properties": {
+                "attemptCount": {
+                    "type": "integer"
+                },
+                "collectedAt": {
+                    "type": "string"
+                },
+                "counts": {
+                    "$ref": "#/definitions/catalog.DiscoveryCounts"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "offerId": {
+                    "type": "string"
+                },
+                "operation": {
+                    "type": "string"
+                },
+                "outcome": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "retryAt": {
+                    "type": "string"
+                },
+                "sourceId": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "catalog.CollectionResult": {
             "type": "object",
             "properties": {
@@ -1833,6 +2094,17 @@
                 }
             }
         },
+        "catalog.ReactivationResult": {
+            "type": "object",
+            "properties": {
+                "offerId": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "catalog.SourcePage": {
             "type": "object",
             "properties": {
@@ -1896,6 +2168,17 @@
             ],
             "properties": {
                 "productId": {
+                    "type": "string"
+                }
+            }
+        },
+        "requests.ReactivateOffer": {
+            "type": "object",
+            "required": [
+                "reason"
+            ],
+            "properties": {
+                "reason": {
                     "type": "string"
                 }
             }
