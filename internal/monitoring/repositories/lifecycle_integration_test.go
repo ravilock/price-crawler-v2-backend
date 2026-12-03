@@ -22,6 +22,7 @@ import (
 // TestRuleLifecycleKeepsNewestVersion controls the order of two lifecycle
 // requests. A delayed older request must not overwrite the newer rule state.
 func TestRuleLifecycleKeepsNewestVersion(t *testing.T) {
+	t.Parallel()
 	app, admin := monitoringTestDatabases(t)
 	store := NewStore(app)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -73,6 +74,7 @@ func requireRuleState(t *testing.T, db *mongo.Database, id bson.ObjectID, active
 }
 
 func TestAuditDuplicateIDDoesNotHideMissingEntry(t *testing.T) {
+	t.Parallel()
 	app, admin := monitoringTestDatabases(t)
 	repository := NewAuditRepository(app)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -111,7 +113,8 @@ func monitoringTestDatabases(t *testing.T) (*mongo.Database, *mongo.Database) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
 		database := client.Database("price_crawler_monitoring_test")
-		require.NoError(t, database.Collection("monitoring_audit").Drop(context.Background()))
+		// Ensure the unique audit key without dropping data, so tests that clean
+		// up their own rows can run in parallel.
 		_, err = database.Collection("monitoring_audit").Indexes().CreateOne(context.Background(), mongo.IndexModel{
 			Keys: bson.D{{Key: "event_key", Value: 1}}, Options: options.Index().SetName("uq_monitoring_audit_event_key").SetUnique(true),
 		})

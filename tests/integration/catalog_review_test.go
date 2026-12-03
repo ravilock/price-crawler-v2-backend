@@ -42,7 +42,7 @@ func newReviewStack(t *testing.T, sourceID string) *reviewStack {
 	t.Cleanup(func() { stack.cleanup() })
 	stack.cleanup()
 	_, err := db.Collection("catalog_sources").InsertOne(t.Context(), bson.M{
-		"_id": sourceID, "scope": "test", "host": "review.test", "store_name": "Review",
+		"_id": sourceID, "scope": "test", "host": sourceID + ".test", "store_name": "Review",
 		"category": "test", "allowed_paths": bson.A{"/"}, "allowed_query_parameters": bson.A{},
 		"sample_urls": bson.A{"https://review.test/1"}, "data_use": "test", "retention_days": int32(30),
 		"block_policy": "stop", "active": true, "minimum_interval_seconds": int32(10),
@@ -148,6 +148,7 @@ func (s *reviewStack) offerIDs(comparison catalog.Comparison) []string {
 }
 
 func TestReviewIdentityApprovalAndPrivacy(t *testing.T) {
+	t.Parallel()
 	stack := newReviewStack(t, "review-identity")
 	product := stack.insertProduct(t, "blue", "single", 1, "00012345600012")
 	offer := stack.insertOffer(t, nil)
@@ -202,6 +203,7 @@ func TestReviewIdentityApprovalAndPrivacy(t *testing.T) {
 }
 
 func TestReviewIdentityConflictsAndInsufficientEvidence(t *testing.T) {
+	t.Parallel()
 	stack := newReviewStack(t, "review-identity-conflict")
 	product := stack.insertProduct(t, "blue", "single", 1, "00012345600012")
 	offer := stack.insertOffer(t, nil)
@@ -234,6 +236,7 @@ func TestReviewIdentityConflictsAndInsufficientEvidence(t *testing.T) {
 }
 
 func TestReviewIdentityApprovalHoldsAnomaly(t *testing.T) {
+	t.Parallel()
 	stack := newReviewStack(t, "review-identity-anomaly")
 	product := stack.insertProduct(t, "blue", "single", 1, "00012345600012")
 	offer := stack.insertOffer(t, nil)
@@ -275,6 +278,7 @@ func TestReviewIdentityApprovalHoldsAnomaly(t *testing.T) {
 }
 
 func TestReviewAnomalyApprovalAndRejection(t *testing.T) {
+	t.Parallel()
 	stack := newReviewStack(t, "review-anomaly")
 	product := stack.insertProduct(t, "blue", "single", 1, "00012345600012")
 	heldOffer := stack.insertOffer(t, &product)
@@ -309,6 +313,7 @@ func TestReviewAnomalyApprovalAndRejection(t *testing.T) {
 }
 
 func TestReviewExpiryAndOlderApproval(t *testing.T) {
+	t.Parallel()
 	stack := newReviewStack(t, "review-expiry")
 	product := stack.insertProduct(t, "blue", "single", 1, "00012345600012")
 	offer := stack.insertOffer(t, &product)
@@ -350,6 +355,7 @@ func TestReviewExpiryAndOlderApproval(t *testing.T) {
 }
 
 func TestReviewLowestPriceTies(t *testing.T) {
+	t.Parallel()
 	stack := newReviewStack(t, "review-ties")
 	product := stack.insertProduct(t, "blue", "single", 1, "00012345600012")
 	first := stack.insertOffer(t, &product)
@@ -366,6 +372,7 @@ func TestReviewLowestPriceTies(t *testing.T) {
 }
 
 func TestReviewHTTPContractAndRoles(t *testing.T) {
+	t.Parallel()
 	stack := newReviewStack(t, "review-http")
 	product := stack.insertProduct(t, "blue", "single", 1, "00012345600012")
 	offer := stack.insertOffer(t, nil)

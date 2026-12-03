@@ -56,6 +56,25 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
+      - uses: docker/setup-buildx-action@v3.12.0
+      - name: Build API image
+        uses: docker/build-push-action@v6.19.2
+        with:
+          context: ${{ github.workspace }}/backend
+          target: api
+          load: true
+          tags: price-crawler-api:${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max,ignore-error=true
+      - name: Build worker image
+        uses: docker/build-push-action@v6.19.2
+        with:
+          context: ${{ github.workspace }}/backend
+          target: worker
+          load: true
+          tags: price-crawler-worker:${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,scope=worker,mode=max,ignore-error=true
       - name: Run integration stack against this backend
         working-directory: coordination
         env:
@@ -80,6 +99,25 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
+      - uses: docker/setup-buildx-action@v3.12.0
+      - name: Build API image
+        uses: docker/build-push-action@v6.19.2
+        with:
+          context: ${{ github.workspace }}/backend
+          target: api
+          load: true
+          tags: price-crawler-api:${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max,ignore-error=true
+      - name: Build worker image
+        uses: docker/build-push-action@v6.19.2
+        with:
+          context: ${{ github.workspace }}/backend
+          target: worker
+          load: true
+          tags: price-crawler-worker:${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,scope=worker,mode=max,ignore-error=true
       - name: Run controlled end-to-end stack against this backend
         working-directory: coordination
         env:

@@ -16,6 +16,7 @@ import (
 // TestApplyRuleEvaluationCommitsFirstEvaluation proves that a new rule, whose
 // last_event_id field MongoDB omits, still matches the first evaluation fence.
 func TestApplyRuleEvaluationCommitsFirstEvaluation(t *testing.T) {
+	t.Parallel()
 	db, _ := monitoringTestDatabases(t)
 	store := NewStore(db)
 	ruleID := bson.NewObjectID()
@@ -42,6 +43,7 @@ func TestApplyRuleEvaluationCommitsFirstEvaluation(t *testing.T) {
 // TestSyncRuleLifecycleIgnoresOlderVersion proves that a delayed repair cannot
 // overwrite a newer lifecycle state. A newer reactivation resets rule state.
 func TestSyncRuleLifecycleIgnoresOlderVersion(t *testing.T) {
+	t.Parallel()
 	db, _ := monitoringTestDatabases(t)
 	store := NewStore(db)
 	ruleID := bson.NewObjectID()
@@ -66,6 +68,7 @@ func TestSyncRuleLifecycleIgnoresOlderVersion(t *testing.T) {
 // TestRepairRuleLifecycleIgnoresOlderVersion proves that a delayed repair cannot
 // overwrite a newer lifecycle state and clears only the matching pending entry.
 func TestRepairRuleLifecycleIgnoresOlderVersion(t *testing.T) {
+	t.Parallel()
 	db, _ := monitoringTestDatabases(t)
 	store := NewStore(db)
 	ruleID := bson.NewObjectID()
@@ -75,9 +78,7 @@ func TestRepairRuleLifecycleIgnoresOlderVersion(t *testing.T) {
 	t.Cleanup(func() { cleanupRule(db, ruleID) })
 
 	rule := seedRuleVersion(t, store, ruleID, now, true, 3, true)
-	rule.PendingNotification = &models.PendingNotification{
-		EventKey: eventKey, NotificationID: notificationID, StagedLifecycleVersion: 1,
-	}
+	rule.PendingNotification = validPendingNotification(eventKey, notificationID, 1, now)
 	_, err := db.Collection("alert_rules").ReplaceOne(t.Context(), bson.M{"_id": ruleID}, rule)
 	require.NoError(t, err)
 
@@ -90,9 +91,7 @@ func TestRepairRuleLifecycleIgnoresOlderVersion(t *testing.T) {
 	require.Nil(t, stale.PendingNotification)
 
 	// A same-version repair also clears the pending entry.
-	rule.PendingNotification = &models.PendingNotification{
-		EventKey: eventKey, NotificationID: notificationID, StagedLifecycleVersion: 3,
-	}
+	rule.PendingNotification = validPendingNotification(eventKey, notificationID, 3, now)
 	_, err = db.Collection("alert_rules").ReplaceOne(t.Context(), bson.M{"_id": ruleID}, rule)
 	require.NoError(t, err)
 	require.NoError(t, store.RepairRuleLifecycle(t.Context(), ruleID, notificationID, eventKey, true, 3, &now, now))
@@ -102,9 +101,7 @@ func TestRepairRuleLifecycleIgnoresOlderVersion(t *testing.T) {
 	require.Nil(t, same.PendingNotification)
 
 	// A newer repair clears the matching pending notification too.
-	rule.PendingNotification = &models.PendingNotification{
-		EventKey: eventKey, NotificationID: notificationID, StagedLifecycleVersion: 3,
-	}
+	rule.PendingNotification = validPendingNotification(eventKey, notificationID, 3, now)
 	_, err = db.Collection("alert_rules").ReplaceOne(t.Context(), bson.M{"_id": ruleID}, rule)
 	require.NoError(t, err)
 	require.NoError(t, store.RepairRuleLifecycle(t.Context(), ruleID, notificationID, eventKey, false, 4, nil, now))
@@ -118,6 +115,7 @@ func TestRepairRuleLifecycleIgnoresOlderVersion(t *testing.T) {
 // monitoring record with no lifecycle_version field still accepts a commit
 // proof at version 0.
 func TestAddCommittedNotificationTreatsAbsentVersionAsZero(t *testing.T) {
+	t.Parallel()
 	db, _ := monitoringTestDatabases(t)
 	store := NewStore(db)
 	monitoringID := bson.NewObjectID()
@@ -144,6 +142,7 @@ func TestAddCommittedNotificationTreatsAbsentVersionAsZero(t *testing.T) {
 // TestFlushRulePendingAuditsRecovers proves that a repeated flush after an
 // interrupted attempt records one audit entry and clears the pending entry.
 func TestFlushRulePendingAuditsRecovers(t *testing.T) {
+	t.Parallel()
 	db, _ := monitoringTestDatabases(t)
 	store := NewStore(db)
 	ruleID := bson.NewObjectID()
@@ -176,6 +175,7 @@ func TestFlushRulePendingAuditsRecovers(t *testing.T) {
 // TestResetRulesReactivatedClampsPeriodToCreation proves that a reactivation
 // cannot move a rule period before the rule's created_at.
 func TestResetRulesReactivatedClampsPeriodToCreation(t *testing.T) {
+	t.Parallel()
 	db, _ := monitoringTestDatabases(t)
 	store := NewStore(db)
 	ruleID := bson.NewObjectID()
@@ -191,6 +191,7 @@ func TestResetRulesReactivatedClampsPeriodToCreation(t *testing.T) {
 // TestSyncRuleLifecycleClampsPeriodToCreation proves that healing a rule cannot
 // move its period before created_at, but a later reactivation still applies.
 func TestSyncRuleLifecycleClampsPeriodToCreation(t *testing.T) {
+	t.Parallel()
 	db, _ := monitoringTestDatabases(t)
 	store := NewStore(db)
 	ruleID := bson.NewObjectID()
@@ -209,6 +210,7 @@ func TestSyncRuleLifecycleClampsPeriodToCreation(t *testing.T) {
 }
 
 func TestReactivationPreservesCreationEvaluation(t *testing.T) {
+	t.Parallel()
 	db, _ := monitoringTestDatabases(t)
 	store := NewStore(db)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -258,6 +260,16 @@ func seedRuleVersion(t *testing.T, store *Store, ruleID bson.ObjectID, now time.
 	}
 	require.NoError(t, store.InsertRule(t.Context(), rule))
 	return rule
+}
+
+// validPendingNotification builds a pending notification that satisfies the
+// strict alert_rules.pending_notification schema.
+func validPendingNotification(eventKey string, notificationID bson.ObjectID, version int64, now time.Time) *models.PendingNotification {
+	return &models.PendingNotification{
+		EventKey: eventKey, NotificationID: notificationID, StagedLifecycleVersion: version,
+		OccurredAt: now, BestPriceCents: 10000, CauseOfferID: bson.NewObjectID(),
+		TiedOfferIDs: []bson.ObjectID{bson.NewObjectID()},
+	}
 }
 
 func readRule(t *testing.T, db *mongo.Database, ruleID bson.ObjectID) models.Rule {
