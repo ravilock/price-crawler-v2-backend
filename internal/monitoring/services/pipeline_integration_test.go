@@ -4,7 +4,6 @@ package services
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"net/url"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	catalogmodels "github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
 	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/models"
 	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/repositories"
@@ -238,12 +238,7 @@ func testPipelineRecorderAndWorker(t *testing.T) {
 
 func pipelineUUID(t *testing.T) string {
 	t.Helper()
-	var b [16]byte
-	_, err := rand.Read(b[:])
-	require.NoError(t, err)
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	return uuid.NewString()
 }
 
 func pipelineDatabases(t *testing.T) (*mongo.Database, *mongo.Database) {
