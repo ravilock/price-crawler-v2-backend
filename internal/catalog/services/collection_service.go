@@ -55,6 +55,11 @@ func (s *CollectionService) logEvent(event storeLogEvent) {
 	writeStoreLog(s.logOutput, event)
 }
 
+// SetLogOutput redirects safe collection log lines for tests and operators.
+func (s *CollectionService) SetLogOutput(output io.Writer) {
+	s.logOutput = output
+}
+
 func (s *CollectionService) active(sourceID, requestID string) bool {
 	s.activityMu.Lock()
 	recovering := s.recovering[requestID]

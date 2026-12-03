@@ -73,7 +73,23 @@ type jobStack struct {
 	jobService *catalogservices.JobService
 }
 
+// jobPublisher is the minimal publish surface a dispatcher needs. It matches
+// the unexported interface in the services package.
+type jobPublisher interface {
+	Publish(context.Context, string, string) error
+}
+
 func newJobStack(t *testing.T, sourceID string) *jobStack {
+	t.Helper()
+	publisher := &recordingPublisher{}
+	stack := newJobStackWithPublisher(t, sourceID, publisher)
+	stack.publisher = publisher
+	return stack
+}
+
+// newJobStackWithPublisher builds the job stack around a chosen publisher so
+// the end-to-end test can share one in-process queue across two workers.
+func newJobStackWithPublisher(t *testing.T, sourceID string, publisher jobPublisher) *jobStack {
 	t.Helper()
 	db := catalogAdmin(t)
 	storeURL := requiredSetting(t, "CATALOG_STORE_URL")
@@ -89,7 +105,6 @@ func newJobStack(t *testing.T, sourceID string) *jobStack {
 		"discovery_mode": "category", "entry_urls": bson.A{storeURL + "/categories/printing"},
 	})
 	require.NoError(t, err)
-	publisher := &recordingPublisher{}
 	jobs := catalogrepositories.NewJobs(db)
 	offers := catalogrepositories.NewPublicStore(db)
 	capacity := catalogservices.NewOfferCapacity(catalogrepositories.NewOfferCapacity(db))
@@ -100,7 +115,7 @@ func newJobStack(t *testing.T, sourceID string) *jobStack {
 	discovery := catalogservices.NewDiscoveryService(offers, jobs, catalogrepositories.NewSource(db), catalogrepositories.NewDomainAdmission(db), capacity)
 	jobService := catalogservices.NewJobService(jobs, offers, capacity, dispatcher)
 	return &jobStack{
-		db: db, sourceID: sourceID, storeURL: storeURL, publisher: publisher, dispatcher: dispatcher,
+		db: db, sourceID: sourceID, storeURL: storeURL, dispatcher: dispatcher,
 		scheduler: scheduler, jobs: jobs, offers: offers, collection: collection, discovery: discovery, jobService: jobService,
 	}
 }
