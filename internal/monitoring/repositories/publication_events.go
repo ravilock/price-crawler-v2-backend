@@ -29,22 +29,49 @@ func (r *PublicationEventRepository) Upsert(ctx context.Context, event models.Pu
 }
 
 // ClaimNext claims only the earliest unfinished event for a reconciled product.
+// An in-flight event is head-of-line: resume it when its lease expired, else
+// block until it completes. This preserves the product event order.
 func (r *PublicationEventRepository) ClaimNext(ctx context.Context, productID bson.ObjectID, token string, now, expires time.Time) (models.PublicationEvent, bool, error) {
-	var earliest models.PublicationEvent
-	err := r.events.FindOne(ctx, bson.M{"product_id": productID, "status": bson.M{"$in": bson.A{models.PublicationEventStatusPending, models.PublicationEventStatusProcessing}}}, options.FindOne().SetSort(bson.D{{Key: "effective_at", Value: 1}, {Key: "collected_at", Value: 1}, {Key: "_id", Value: 1}})).Decode(&earliest)
+	var head models.PublicationEvent
+	err := r.events.FindOne(ctx,
+		bson.M{"product_id": productID, "status": models.PublicationEventStatusProcessing},
+		options.FindOne().SetSort(bson.D{{Key: "effective_at", Value: 1}, {Key: "collected_at", Value: 1}, {Key: "_id", Value: 1}})).Decode(&head)
+	switch {
+	case err == nil:
+		if head.LeaseExpiresAt != nil && head.LeaseExpiresAt.After(now) {
+			return head, false, nil
+		}
+		return r.claim(ctx, bson.M{"_id": head.ID, "status": models.PublicationEventStatusProcessing, "$or": bson.A{
+			bson.M{"lease_expires_at": bson.M{"$lte": now}},
+			bson.M{"lease_expires_at": nil},
+		}}, token, now, expires)
+	case errors.Is(err, mongo.ErrNoDocuments):
+		// No in-flight event. Claim the earliest pending event below.
+	default:
+		return models.PublicationEvent{}, false, monitoring.ErrUnavailable
+	}
+
+	var next models.PublicationEvent
+	err = r.events.FindOne(ctx,
+		bson.M{"product_id": productID, "status": models.PublicationEventStatusPending},
+		options.FindOne().SetSort(bson.D{{Key: "effective_at", Value: 1}, {Key: "collected_at", Value: 1}, {Key: "_id", Value: 1}})).Decode(&next)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		return earliest, false, nil
+		return models.PublicationEvent{}, false, nil
 	}
 	if err != nil {
-		return earliest, false, monitoring.ErrUnavailable
+		return models.PublicationEvent{}, false, monitoring.ErrUnavailable
 	}
-	filter := bson.M{"_id": earliest.ID, "$or": bson.A{
-		bson.M{"status": models.PublicationEventStatusPending},
-		bson.M{"status": models.PublicationEventStatusProcessing, "lease_expires_at": bson.M{"$lte": now}},
+	return r.claim(ctx, bson.M{"_id": next.ID, "status": models.PublicationEventStatusPending}, token, now, expires)
+}
+
+// claim sets the processing status and lease for one matched event.
+func (r *PublicationEventRepository) claim(ctx context.Context, filter bson.M, token string, now, expires time.Time) (models.PublicationEvent, bool, error) {
+	update := bson.M{"$set": bson.M{
+		"status": models.PublicationEventStatusProcessing, "claim_token": token,
+		"lease_expires_at": expires, "updated_at": now,
 	}}
-	update := bson.M{"$set": bson.M{"status": models.PublicationEventStatusProcessing, "claim_token": token, "lease_expires_at": expires, "updated_at": now}}
 	var claimed models.PublicationEvent
-	err = r.events.FindOneAndUpdate(ctx, filter, update, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&claimed)
+	err := r.events.FindOneAndUpdate(ctx, filter, update, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&claimed)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return claimed, false, nil
 	}
