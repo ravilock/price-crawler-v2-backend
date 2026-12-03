@@ -13,14 +13,18 @@ import (
 )
 
 type Store struct {
-	products *mongo.Collection
-	records  *mongo.Collection
+	products      *mongo.Collection
+	records       *mongo.Collection
+	rules         *mongo.Collection
+	notifications *mongo.Collection
 }
 
 func NewStore(db *mongo.Database) *Store {
 	return &Store{
-		products: db.Collection("product_identities"),
-		records:  db.Collection("monitorings"),
+		products:      db.Collection("product_identities"),
+		records:       db.Collection("monitorings"),
+		rules:         db.Collection("alert_rules"),
+		notifications: db.Collection("alert_notifications"),
 	}
 }
 
@@ -33,7 +37,7 @@ func (s *Store) Insert(ctx context.Context, record models.Record) error {
 }
 
 func (s *Store) List(ctx context.Context, owner bson.ObjectID) ([]models.Record, error) {
-	cursor, err := s.records.Find(ctx, bson.M{"owner_id": owner}, options.Find().
+	cursor, err := s.records.Find(ctx, bson.M{"owner_id": owner, "deleting": bson.M{"$ne": true}}, options.Find().
 		SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}))
 	if err != nil {
 		return nil, monitoring.ErrUnavailable
@@ -47,21 +51,60 @@ func (s *Store) List(ctx context.Context, owner bson.ObjectID) ([]models.Record,
 
 func (s *Store) Get(ctx context.Context, owner, id bson.ObjectID) (models.Record, error) {
 	var record models.Record
-	err := s.records.FindOne(ctx, ownedRecord(owner, id)).Decode(&record)
+	err := s.records.FindOne(ctx, bson.M{"_id": id, "owner_id": owner, "deleting": bson.M{"$ne": true}}).Decode(&record)
 	return record, storageError(err)
 }
 
+// UpdateActivation applies one lifecycle transition. A repeated request keeps
+// the current period and version, so rules are not reset a second time.
 func (s *Store) UpdateActivation(ctx context.Context, owner, id bson.ObjectID, active bool, now time.Time) (models.Record, error) {
+	filter := bson.M{"_id": id, "owner_id": owner, "deleting": bson.M{"$ne": true}, "active": !active}
+	update := bson.M{
+		"$set": bson.M{"active": active, "updated_at": now},
+		"$inc": bson.M{"lifecycle_version": int64(1)},
+	}
+	if active {
+		update["$set"] = bson.M{"active": true, "period_started_at": now, "updated_at": now}
+	}
 	var record models.Record
-	// Never move the modification timestamp backwards if concurrent requests arrive out of order.
-	update := bson.M{"$set": bson.M{"active": active}, "$max": bson.M{"updated_at": now}}
-	err := s.records.FindOneAndUpdate(ctx, ownedRecord(owner, id), update,
+	err := s.records.FindOneAndUpdate(ctx, filter, update,
+		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&record)
+	if err == nil {
+		return record, nil
+	}
+	if !errors.Is(err, mongo.ErrNoDocuments) {
+		return models.Record{}, storageError(err)
+	}
+
+	// The requested state may already be current. Return that record so the
+	// service can still reconcile rules after an interrupted earlier request.
+	err = s.records.FindOne(ctx, bson.M{"_id": id, "owner_id": owner, "deleting": bson.M{"$ne": true}}).Decode(&record)
+	return record, storageError(err)
+}
+
+// BeginDeletion fences the monitoring before rules and notifications change.
+func (s *Store) BeginDeletion(ctx context.Context, owner, id bson.ObjectID, now time.Time) (models.Record, error) {
+	filter := bson.M{"_id": id, "owner_id": owner, "deleting": bson.M{"$ne": true}}
+	update := bson.M{
+		"$set": bson.M{"active": false, "deleting": true, "updated_at": now},
+		"$inc": bson.M{"lifecycle_version": int64(1)},
+	}
+	var record models.Record
+	err := s.records.FindOneAndUpdate(ctx, filter, update,
 		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&record)
 	return record, storageError(err)
 }
 
-func (s *Store) Delete(ctx context.Context, owner, id bson.ObjectID) error {
-	result, err := s.records.DeleteOne(ctx, ownedRecord(owner, id))
+// RemoveCommittedNotification drops one commit proof after its notification is visible.
+func (s *Store) RemoveCommittedNotification(ctx context.Context, monitoringID, notificationID bson.ObjectID) error {
+	_, err := s.records.UpdateOne(ctx, bson.M{"_id": monitoringID},
+		bson.M{"$pull": bson.M{"committed_notification_ids": notificationID}})
+	return storageError(err)
+}
+
+// FinishDeletion removes only a fenced record whose cleanup has completed.
+func (s *Store) FinishDeletion(ctx context.Context, id bson.ObjectID) error {
+	result, err := s.records.DeleteOne(ctx, bson.M{"_id": id, "deleting": true})
 	if err != nil {
 		return storageError(err)
 	}
@@ -69,10 +112,6 @@ func (s *Store) Delete(ctx context.Context, owner, id bson.ObjectID) error {
 		return monitoring.ErrNotFound
 	}
 	return nil
-}
-
-func ownedRecord(owner, id bson.ObjectID) bson.M {
-	return bson.M{"_id": id, "owner_id": owner}
 }
 
 func storageError(err error) error {

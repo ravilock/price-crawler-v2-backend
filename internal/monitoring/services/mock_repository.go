@@ -24,6 +24,65 @@ func (_m *Mockrepository) EXPECT() *Mockrepository_Expecter {
 	return &Mockrepository_Expecter{mock: &_m.Mock}
 }
 
+// BeginDeletion provides a mock function with given fields: _a0, _a1, _a2, _a3
+func (_m *Mockrepository) BeginDeletion(_a0 context.Context, _a1 bson.ObjectID, _a2 bson.ObjectID, _a3 time.Time) (models.Record, error) {
+	ret := _m.Called(_a0, _a1, _a2, _a3)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BeginDeletion")
+	}
+
+	var r0 models.Record
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID, bson.ObjectID, time.Time) (models.Record, error)); ok {
+		return rf(_a0, _a1, _a2, _a3)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID, bson.ObjectID, time.Time) models.Record); ok {
+		r0 = rf(_a0, _a1, _a2, _a3)
+	} else {
+		r0 = ret.Get(0).(models.Record)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, bson.ObjectID, bson.ObjectID, time.Time) error); ok {
+		r1 = rf(_a0, _a1, _a2, _a3)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Mockrepository_BeginDeletion_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BeginDeletion'
+type Mockrepository_BeginDeletion_Call struct {
+	*mock.Call
+}
+
+// BeginDeletion is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 bson.ObjectID
+//   - _a2 bson.ObjectID
+//   - _a3 time.Time
+func (_e *Mockrepository_Expecter) BeginDeletion(_a0 interface{}, _a1 interface{}, _a2 interface{}, _a3 interface{}) *Mockrepository_BeginDeletion_Call {
+	return &Mockrepository_BeginDeletion_Call{Call: _e.mock.On("BeginDeletion", _a0, _a1, _a2, _a3)}
+}
+
+func (_c *Mockrepository_BeginDeletion_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID, _a2 bson.ObjectID, _a3 time.Time)) *Mockrepository_BeginDeletion_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(bson.ObjectID), args[2].(bson.ObjectID), args[3].(time.Time))
+	})
+	return _c
+}
+
+func (_c *Mockrepository_BeginDeletion_Call) Return(_a0 models.Record, _a1 error) *Mockrepository_BeginDeletion_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Mockrepository_BeginDeletion_Call) RunAndReturn(run func(context.Context, bson.ObjectID, bson.ObjectID, time.Time) (models.Record, error)) *Mockrepository_BeginDeletion_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CheckProduct provides a mock function with given fields: _a0, _a1
 func (_m *Mockrepository) CheckProduct(_a0 context.Context, _a1 bson.ObjectID) error {
 	ret := _m.Called(_a0, _a1)
@@ -71,17 +130,17 @@ func (_c *Mockrepository_CheckProduct_Call) RunAndReturn(run func(context.Contex
 	return _c
 }
 
-// Delete provides a mock function with given fields: _a0, _a1, _a2
-func (_m *Mockrepository) Delete(_a0 context.Context, _a1 bson.ObjectID, _a2 bson.ObjectID) error {
-	ret := _m.Called(_a0, _a1, _a2)
+// FinishDeletion provides a mock function with given fields: _a0, _a1
+func (_m *Mockrepository) FinishDeletion(_a0 context.Context, _a1 bson.ObjectID) error {
+	ret := _m.Called(_a0, _a1)
 
 	if len(ret) == 0 {
-		panic("no return value specified for Delete")
+		panic("no return value specified for FinishDeletion")
 	}
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID, bson.ObjectID) error); ok {
-		r0 = rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID) error); ok {
+		r0 = rf(_a0, _a1)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -89,32 +148,31 @@ func (_m *Mockrepository) Delete(_a0 context.Context, _a1 bson.ObjectID, _a2 bso
 	return r0
 }
 
-// Mockrepository_Delete_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Delete'
-type Mockrepository_Delete_Call struct {
+// Mockrepository_FinishDeletion_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FinishDeletion'
+type Mockrepository_FinishDeletion_Call struct {
 	*mock.Call
 }
 
-// Delete is a helper method to define mock.On call
+// FinishDeletion is a helper method to define mock.On call
 //   - _a0 context.Context
 //   - _a1 bson.ObjectID
-//   - _a2 bson.ObjectID
-func (_e *Mockrepository_Expecter) Delete(_a0 interface{}, _a1 interface{}, _a2 interface{}) *Mockrepository_Delete_Call {
-	return &Mockrepository_Delete_Call{Call: _e.mock.On("Delete", _a0, _a1, _a2)}
+func (_e *Mockrepository_Expecter) FinishDeletion(_a0 interface{}, _a1 interface{}) *Mockrepository_FinishDeletion_Call {
+	return &Mockrepository_FinishDeletion_Call{Call: _e.mock.On("FinishDeletion", _a0, _a1)}
 }
 
-func (_c *Mockrepository_Delete_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID, _a2 bson.ObjectID)) *Mockrepository_Delete_Call {
+func (_c *Mockrepository_FinishDeletion_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID)) *Mockrepository_FinishDeletion_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(bson.ObjectID), args[2].(bson.ObjectID))
+		run(args[0].(context.Context), args[1].(bson.ObjectID))
 	})
 	return _c
 }
 
-func (_c *Mockrepository_Delete_Call) Return(_a0 error) *Mockrepository_Delete_Call {
+func (_c *Mockrepository_FinishDeletion_Call) Return(_a0 error) *Mockrepository_FinishDeletion_Call {
 	_c.Call.Return(_a0)
 	return _c
 }
 
-func (_c *Mockrepository_Delete_Call) RunAndReturn(run func(context.Context, bson.ObjectID, bson.ObjectID) error) *Mockrepository_Delete_Call {
+func (_c *Mockrepository_FinishDeletion_Call) RunAndReturn(run func(context.Context, bson.ObjectID) error) *Mockrepository_FinishDeletion_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -283,6 +341,63 @@ func (_c *Mockrepository_List_Call) RunAndReturn(run func(context.Context, bson.
 	return _c
 }
 
+// MakeNotificationVisible provides a mock function with given fields: _a0, _a1
+func (_m *Mockrepository) MakeNotificationVisible(_a0 context.Context, _a1 bson.ObjectID) (models.Notification, error) {
+	ret := _m.Called(_a0, _a1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for MakeNotificationVisible")
+	}
+
+	var r0 models.Notification
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID) (models.Notification, error)); ok {
+		return rf(_a0, _a1)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID) models.Notification); ok {
+		r0 = rf(_a0, _a1)
+	} else {
+		r0 = ret.Get(0).(models.Notification)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, bson.ObjectID) error); ok {
+		r1 = rf(_a0, _a1)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Mockrepository_MakeNotificationVisible_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'MakeNotificationVisible'
+type Mockrepository_MakeNotificationVisible_Call struct {
+	*mock.Call
+}
+
+// MakeNotificationVisible is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 bson.ObjectID
+func (_e *Mockrepository_Expecter) MakeNotificationVisible(_a0 interface{}, _a1 interface{}) *Mockrepository_MakeNotificationVisible_Call {
+	return &Mockrepository_MakeNotificationVisible_Call{Call: _e.mock.On("MakeNotificationVisible", _a0, _a1)}
+}
+
+func (_c *Mockrepository_MakeNotificationVisible_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID)) *Mockrepository_MakeNotificationVisible_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(bson.ObjectID))
+	})
+	return _c
+}
+
+func (_c *Mockrepository_MakeNotificationVisible_Call) Return(_a0 models.Notification, _a1 error) *Mockrepository_MakeNotificationVisible_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Mockrepository_MakeNotificationVisible_Call) RunAndReturn(run func(context.Context, bson.ObjectID) (models.Notification, error)) *Mockrepository_MakeNotificationVisible_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Products provides a mock function with given fields: _a0
 func (_m *Mockrepository) Products(_a0 context.Context) ([]models.Product, error) {
 	ret := _m.Called(_a0)
@@ -337,6 +452,202 @@ func (_c *Mockrepository_Products_Call) Return(_a0 []models.Product, _a1 error) 
 }
 
 func (_c *Mockrepository_Products_Call) RunAndReturn(run func(context.Context) ([]models.Product, error)) *Mockrepository_Products_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RemoveCommittedNotification provides a mock function with given fields: _a0, _a1, _a2
+func (_m *Mockrepository) RemoveCommittedNotification(_a0 context.Context, _a1 bson.ObjectID, _a2 bson.ObjectID) error {
+	ret := _m.Called(_a0, _a1, _a2)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RemoveCommittedNotification")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID, bson.ObjectID) error); ok {
+		r0 = rf(_a0, _a1, _a2)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// Mockrepository_RemoveCommittedNotification_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RemoveCommittedNotification'
+type Mockrepository_RemoveCommittedNotification_Call struct {
+	*mock.Call
+}
+
+// RemoveCommittedNotification is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 bson.ObjectID
+//   - _a2 bson.ObjectID
+func (_e *Mockrepository_Expecter) RemoveCommittedNotification(_a0 interface{}, _a1 interface{}, _a2 interface{}) *Mockrepository_RemoveCommittedNotification_Call {
+	return &Mockrepository_RemoveCommittedNotification_Call{Call: _e.mock.On("RemoveCommittedNotification", _a0, _a1, _a2)}
+}
+
+func (_c *Mockrepository_RemoveCommittedNotification_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID, _a2 bson.ObjectID)) *Mockrepository_RemoveCommittedNotification_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(bson.ObjectID), args[2].(bson.ObjectID))
+	})
+	return _c
+}
+
+func (_c *Mockrepository_RemoveCommittedNotification_Call) Return(_a0 error) *Mockrepository_RemoveCommittedNotification_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *Mockrepository_RemoveCommittedNotification_Call) RunAndReturn(run func(context.Context, bson.ObjectID, bson.ObjectID) error) *Mockrepository_RemoveCommittedNotification_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ResetRulesReactivated provides a mock function with given fields: _a0, _a1, _a2, _a3, _a4
+func (_m *Mockrepository) ResetRulesReactivated(_a0 context.Context, _a1 bson.ObjectID, _a2 int64, _a3 time.Time, _a4 time.Time) error {
+	ret := _m.Called(_a0, _a1, _a2, _a3, _a4)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ResetRulesReactivated")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID, int64, time.Time, time.Time) error); ok {
+		r0 = rf(_a0, _a1, _a2, _a3, _a4)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// Mockrepository_ResetRulesReactivated_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ResetRulesReactivated'
+type Mockrepository_ResetRulesReactivated_Call struct {
+	*mock.Call
+}
+
+// ResetRulesReactivated is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 bson.ObjectID
+//   - _a2 int64
+//   - _a3 time.Time
+//   - _a4 time.Time
+func (_e *Mockrepository_Expecter) ResetRulesReactivated(_a0 interface{}, _a1 interface{}, _a2 interface{}, _a3 interface{}, _a4 interface{}) *Mockrepository_ResetRulesReactivated_Call {
+	return &Mockrepository_ResetRulesReactivated_Call{Call: _e.mock.On("ResetRulesReactivated", _a0, _a1, _a2, _a3, _a4)}
+}
+
+func (_c *Mockrepository_ResetRulesReactivated_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID, _a2 int64, _a3 time.Time, _a4 time.Time)) *Mockrepository_ResetRulesReactivated_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(bson.ObjectID), args[2].(int64), args[3].(time.Time), args[4].(time.Time))
+	})
+	return _c
+}
+
+func (_c *Mockrepository_ResetRulesReactivated_Call) Return(_a0 error) *Mockrepository_ResetRulesReactivated_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *Mockrepository_ResetRulesReactivated_Call) RunAndReturn(run func(context.Context, bson.ObjectID, int64, time.Time, time.Time) error) *Mockrepository_ResetRulesReactivated_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// StopLiveRules provides a mock function with given fields: _a0, _a1, _a2, _a3
+func (_m *Mockrepository) StopLiveRules(_a0 context.Context, _a1 bson.ObjectID, _a2 bson.ObjectID, _a3 time.Time) error {
+	ret := _m.Called(_a0, _a1, _a2, _a3)
+
+	if len(ret) == 0 {
+		panic("no return value specified for StopLiveRules")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID, bson.ObjectID, time.Time) error); ok {
+		r0 = rf(_a0, _a1, _a2, _a3)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// Mockrepository_StopLiveRules_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StopLiveRules'
+type Mockrepository_StopLiveRules_Call struct {
+	*mock.Call
+}
+
+// StopLiveRules is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 bson.ObjectID
+//   - _a2 bson.ObjectID
+//   - _a3 time.Time
+func (_e *Mockrepository_Expecter) StopLiveRules(_a0 interface{}, _a1 interface{}, _a2 interface{}, _a3 interface{}) *Mockrepository_StopLiveRules_Call {
+	return &Mockrepository_StopLiveRules_Call{Call: _e.mock.On("StopLiveRules", _a0, _a1, _a2, _a3)}
+}
+
+func (_c *Mockrepository_StopLiveRules_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID, _a2 bson.ObjectID, _a3 time.Time)) *Mockrepository_StopLiveRules_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(bson.ObjectID), args[2].(bson.ObjectID), args[3].(time.Time))
+	})
+	return _c
+}
+
+func (_c *Mockrepository_StopLiveRules_Call) Return(_a0 error) *Mockrepository_StopLiveRules_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *Mockrepository_StopLiveRules_Call) RunAndReturn(run func(context.Context, bson.ObjectID, bson.ObjectID, time.Time) error) *Mockrepository_StopLiveRules_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SyncRulesDeactivated provides a mock function with given fields: _a0, _a1, _a2, _a3
+func (_m *Mockrepository) SyncRulesDeactivated(_a0 context.Context, _a1 bson.ObjectID, _a2 int64, _a3 time.Time) error {
+	ret := _m.Called(_a0, _a1, _a2, _a3)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SyncRulesDeactivated")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, bson.ObjectID, int64, time.Time) error); ok {
+		r0 = rf(_a0, _a1, _a2, _a3)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// Mockrepository_SyncRulesDeactivated_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SyncRulesDeactivated'
+type Mockrepository_SyncRulesDeactivated_Call struct {
+	*mock.Call
+}
+
+// SyncRulesDeactivated is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 bson.ObjectID
+//   - _a2 int64
+//   - _a3 time.Time
+func (_e *Mockrepository_Expecter) SyncRulesDeactivated(_a0 interface{}, _a1 interface{}, _a2 interface{}, _a3 interface{}) *Mockrepository_SyncRulesDeactivated_Call {
+	return &Mockrepository_SyncRulesDeactivated_Call{Call: _e.mock.On("SyncRulesDeactivated", _a0, _a1, _a2, _a3)}
+}
+
+func (_c *Mockrepository_SyncRulesDeactivated_Call) Run(run func(_a0 context.Context, _a1 bson.ObjectID, _a2 int64, _a3 time.Time)) *Mockrepository_SyncRulesDeactivated_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(bson.ObjectID), args[2].(int64), args[3].(time.Time))
+	})
+	return _c
+}
+
+func (_c *Mockrepository_SyncRulesDeactivated_Call) Return(_a0 error) *Mockrepository_SyncRulesDeactivated_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *Mockrepository_SyncRulesDeactivated_Call) RunAndReturn(run func(context.Context, bson.ObjectID, int64, time.Time) error) *Mockrepository_SyncRulesDeactivated_Call {
 	_c.Call.Return(run)
 	return _c
 }
