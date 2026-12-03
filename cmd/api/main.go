@@ -106,7 +106,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		if err := publicProbe(ctx); err != nil {
 			return err
 		}
-		required := []string{"user_profiles", "product_identities", "monitorings"}
+		required := []string{
+			"user_profiles", "product_identities", "monitorings",
+			"alert_rules", "alert_notifications", "alert_publication_events",
+			"interest_groups", "interest_group_items", "monitoring_audit",
+		}
 		names, err := database.ListCollectionNames(ctx, bson.D{{Key: "name", Value: bson.D{{Key: "$in", Value: required}}}},
 			options.ListCollections().SetAuthorizedCollections(true))
 		if err != nil || len(names) != len(required) {
