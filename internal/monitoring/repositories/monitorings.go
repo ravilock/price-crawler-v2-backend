@@ -13,18 +13,24 @@ import (
 )
 
 type Store struct {
+	db            *mongo.Database
 	products      *mongo.Collection
 	records       *mongo.Collection
 	rules         *mongo.Collection
 	notifications *mongo.Collection
+	offers        *mongo.Collection
+	audits        *AuditRepository
 }
 
 func NewStore(db *mongo.Database) *Store {
 	return &Store{
+		db:            db,
 		products:      db.Collection("product_identities"),
 		records:       db.Collection("monitorings"),
 		rules:         db.Collection("alert_rules"),
 		notifications: db.Collection("alert_notifications"),
+		offers:        db.Collection("catalog_offers"),
+		audits:        NewAuditRepository(db),
 	}
 }
 

@@ -19,3 +19,14 @@ func RegisterMonitoringEndpoints(server *echo.Echo, verify identity.VerifyAccess
 	server.PATCH("/api/v1/monitorings/:id", handler.ToggleActive, authenticate, authorize)
 	server.DELETE("/api/v1/monitorings/:id", handler.Delete, authenticate, authorize)
 }
+
+// RegisterRuleEndpoints adds the immutable alert-rule routes.
+func RegisterRuleEndpoints(server *echo.Echo, verify identity.VerifyAccessToken, profiles identity.ProfileStore, handler *handlers.RuleHandler, logger *slog.Logger) {
+	authenticate := identity.AuthenticateToken(verify)
+	authorize := identity.AuthorizeProfile(profiles, logger, "entrepreneur")
+
+	server.GET("/api/v1/monitorings/:id/rules", handler.List, authenticate, authorize)
+	server.POST("/api/v1/monitorings/:id/rules", handler.Create, authenticate, authorize)
+	server.GET("/api/v1/monitorings/:id/rules/:ruleId", handler.Detail, authenticate, authorize)
+	server.DELETE("/api/v1/monitorings/:id/rules/:ruleId", handler.Delete, authenticate, authorize)
+}
