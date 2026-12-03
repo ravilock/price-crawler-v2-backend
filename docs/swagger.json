@@ -1482,6 +1482,219 @@
                 }
             }
         },
+        "/api/v1/operations/catalog/reviews": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns identity and anomaly reviews with Sprint 4 paging.\nRequires the manager or admin role.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "List private reviews",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Review kind: identity or anomaly",
+                        "name": "kind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Review status: pending, approved, or rejected",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque cursor from the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Page size from 1 to 100",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ReviewPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operations/catalog/reviews/{reviewId}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the review, its permitted evidence summary, and any decision.\nIf the collection time is known, the response includes it.\nRequires the manager or admin role.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "Read one private review",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Review UUID",
+                        "name": "reviewId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.Review"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operations/catalog/reviews/{reviewId}/decision": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Accepts a decision and a nonblank reason. An identity approval\nrequires the identity fields in this contract. A repeated\nidentical decision returns 200; a different final decision\nreturns 409 review_conflict. Requires the manager or admin role.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "Decide an identity or anomaly review",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Review UUID",
+                        "name": "reviewId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Decision and evidence",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.ReviewDecision"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.Review"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/operations/catalog/sources": {
             "get": {
                 "security": [
@@ -2105,6 +2318,55 @@
                 }
             }
         },
+        "catalog.Review": {
+            "type": "object",
+            "properties": {
+                "collectedAt": {
+                    "type": "string"
+                },
+                "decidedAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "observationId": {
+                    "type": "string"
+                },
+                "offerId": {
+                    "type": "string"
+                },
+                "productId": {
+                    "type": "string"
+                },
+                "publicationEffect": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.ReviewPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.Review"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                }
+            }
+        },
         "catalog.SourcePage": {
             "type": "object",
             "properties": {
@@ -2190,6 +2452,49 @@
                     "type": "string"
                 },
                 "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "requests.ReviewDecision": {
+            "type": "object",
+            "required": [
+                "decision",
+                "reason"
+            ],
+            "properties": {
+                "decision": {
+                    "type": "string",
+                    "enum": [
+                        "approve",
+                        "reject"
+                    ]
+                },
+                "evidenceMethod": {
+                    "type": "string"
+                },
+                "evidenceReference": {
+                    "type": "string"
+                },
+                "observedBrand": {
+                    "type": "string"
+                },
+                "observedGtin": {
+                    "type": "string"
+                },
+                "observedModel": {
+                    "type": "string"
+                },
+                "observedPackaging": {
+                    "$ref": "#/definitions/catalog.Packaging"
+                },
+                "observedVariant": {
+                    "$ref": "#/definitions/catalog.Variant"
+                },
+                "productId": {
+                    "type": "string"
+                },
+                "reason": {
                     "type": "string"
                 }
             }

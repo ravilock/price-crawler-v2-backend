@@ -20,6 +20,8 @@ var catalogErrorCodes = map[string]struct {
 	"product_not_found":       {http.StatusNotFound, "The product does not exist"},
 	"offer_not_found":         {http.StatusNotFound, "The offer does not exist"},
 	"collection_not_found":    {http.StatusNotFound, "The collection does not exist"},
+	"review_not_found":        {http.StatusNotFound, "The review does not exist"},
+	"review_conflict":         {http.StatusConflict, "The review already has a different final decision"},
 	"duplicate_offer":         {http.StatusConflict, "The offer already exists"},
 	"product_conflict":        {http.StatusConflict, "Product differs from the saved product"},
 	"offer_limit_reached":     {http.StatusConflict, "The source has the maximum number of offers"},

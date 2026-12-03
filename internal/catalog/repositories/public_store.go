@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/assemblers"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -76,7 +77,18 @@ func publishedPipeline(match bson.D) mongo.Pipeline {
 		lookup("catalog_offers", "_id", "link.product_id", "offer"), unwind("offer"),
 		lookup("catalog_sources", "offer.source_id", "_id", "source"), unwind("source"),
 		lookup("offer_publications", "offer._id", "offer_id", "publication"), unwind("publication"),
-		{{Key: "$match", Value: bson.D{{Key: "publication.decision", Value: "published"}}}},
+		// A public result uses an initial published decision or a held decision
+		// with an approved review that still applies.
+		lookup("catalog_reviews", "publication._id", "observation_id", "review"),
+		{{Key: "$match", Value: bson.D{{Key: "$or", Value: bson.A{
+			bson.D{{Key: "publication.decision", Value: models.PublicationDecisionPublished}},
+			bson.D{
+				{Key: "review.status", Value: models.ReviewStatusApproved},
+				{Key: "review.publication_effect", Value: bson.D{{Key: "$in", Value: bson.A{
+					models.PublicationEffectCurrent, models.PublicationEffectHistoryOnly,
+				}}}},
+			},
+		}}}}},
 		lookup("price_observations", "publication._id", "_id", "observation"), unwind("observation"),
 		{{Key: "$match", Value: bson.D{{Key: "$expr", Value: bson.D{{Key: "$eq", Value: bson.A{"$observation.offer_id", "$offer._id"}}}}}}},
 	}

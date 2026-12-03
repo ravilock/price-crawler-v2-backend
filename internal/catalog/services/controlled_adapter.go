@@ -57,7 +57,16 @@ func parseControlledOffer(source sourceDocument, body io.Reader) (controlledObse
 		}
 	}
 	availability := stockFromSignals(signals)
-	identity := collectedIdentity{GTIN: fields["data-gtin"], Brand: fields["data-brand"], Model: fields["data-model"]}
+	unitCount := int32(0)
+	if raw := fields["data-units"]; raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 32); err == nil && parsed >= 1 {
+			unitCount = int32(parsed)
+		}
+	}
+	identity := collectedIdentity{
+		GTIN: fields["data-gtin"], Brand: fields["data-brand"], Model: fields["data-model"],
+		Variant: fields["data-variant"], Packaging: fields["data-package"], UnitCount: unitCount,
+	}
 	if fields["data-price"] == "" && fields["data-payment"] == "" && fields["data-currency"] == "" && availability != "available" {
 		return controlledObservation{Identity: identity, Availability: availability, StockSignals: signals}, nil
 	}

@@ -16,7 +16,11 @@ type CollectionAttempt struct {
 	RedirectURL string        `bson:"redirect_url"`
 }
 
-type CollectedIdentity struct{ GTIN, Brand, Model string }
+type CollectedIdentity struct {
+	GTIN, Brand, Model string
+	Variant, Packaging string
+	UnitCount          int32
+}
 
 type ControlledObservation struct {
 	Identity         CollectedIdentity

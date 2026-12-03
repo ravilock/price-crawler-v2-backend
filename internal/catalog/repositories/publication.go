@@ -38,7 +38,16 @@ func (r Publication) Observation(ctx context.Context, key string, offer bson.Obj
 
 func (r Publication) PriorPrices(ctx context.Context, offer bson.ObjectID, candidate models.PublicationObservation) ([]int64, error) {
 	pipeline := mongo.Pipeline{
-		{{Key: "$match", Value: bson.M{"offer_id": offer, "decision": "published", "collected_at": bson.M{"$lt": candidate.CollectedAt}}}},
+		{{Key: "$match", Value: bson.M{"offer_id": offer, "collected_at": bson.M{"$lt": candidate.CollectedAt}}}},
+		// The anomaly median uses the same publication rule as public reads: an
+		// initial published decision or a held decision with an approved review.
+		{{Key: "$lookup", Value: bson.M{"from": "catalog_reviews", "localField": "_id", "foreignField": "observation_id", "as": "review"}}},
+		{{Key: "$match", Value: bson.M{"$or": bson.A{
+			bson.M{"decision": models.PublicationDecisionPublished},
+			bson.M{"review.status": models.ReviewStatusApproved, "review.publication_effect": bson.M{"$in": bson.A{
+				models.PublicationEffectCurrent, models.PublicationEffectHistoryOnly,
+			}}},
+		}}}},
 		{{Key: "$sort", Value: bson.D{{Key: "collected_at", Value: -1}, {Key: "_id", Value: -1}}}},
 		{{Key: "$lookup", Value: bson.M{"from": "price_observations", "localField": "_id", "foreignField": "_id", "as": "observation"}}},
 		{{Key: "$unwind", Value: "$observation"}},

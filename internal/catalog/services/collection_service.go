@@ -38,6 +38,7 @@ type CollectionService struct {
 	domains      domainClaimRepository
 	jobs         jobRepository
 	lifecycle    offerLifecycle
+	reviews      reviewRecorder
 	mu           sync.Mutex
 	activityMu   sync.Mutex
 	recovering   map[string]bool

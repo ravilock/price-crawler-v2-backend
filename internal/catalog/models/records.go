@@ -34,6 +34,9 @@ type LinkRecord struct {
 	GTIN              string        `bson:"gtin,omitempty"`
 	Brand             string        `bson:"brand,omitempty"`
 	Model             string        `bson:"model,omitempty"`
+	Variant           string        `bson:"variant,omitempty"`
+	Packaging         string        `bson:"packaging,omitempty"`
+	UnitCount         int32         `bson:"unit_count,omitempty"`
 }
 
 type OfferRecord struct {

@@ -13,6 +13,7 @@ type OperatorProducts = handlers.OperatorProducts
 type OperatorCollections = handlers.OperatorCollections
 type OperatorDiscovery = handlers.Discovery
 type OperatorJobs = handlers.OperatorJobs
+type OperatorReviews = handlers.Reviews
 
 func RegisterPublicCatalog(server *echo.Echo, store PublicCatalog) {
 	RegisterPublicCatalogHandler(server, handlers.NewPublic(store))
@@ -71,4 +72,15 @@ func RegisterOperatorJobsHandler(server *echo.Echo, handler *handlers.JobHandler
 	group.POST("/offers/:id/jobs", handler.RequestOfferJob)
 	group.GET("/jobs/:jobId", handler.JobStatus)
 	group.PUT("/offers/:id/reactivation", handler.Reactivate)
+}
+
+func RegisterOperatorReviews(server *echo.Echo, service OperatorReviews, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	RegisterOperatorReviewsHandler(server, handlers.NewReviews(service), verify, profiles, logger)
+}
+
+func RegisterOperatorReviewsHandler(server *echo.Echo, handler *handlers.ReviewHandler, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
+	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
+	group.GET("/reviews", handler.List)
+	group.GET("/reviews/:id", handler.Get)
+	group.PUT("/reviews/:id/decision", handler.Decide)
 }

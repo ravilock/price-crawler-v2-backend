@@ -115,6 +115,15 @@ func (r *Collection) SaveObservation(ctx context.Context, key string, offer bson
 	if observed.Identity.Model != "" {
 		identity["model"] = observed.Identity.Model
 	}
+	if observed.Identity.Variant != "" {
+		identity["variant"] = observed.Identity.Variant
+	}
+	if observed.Identity.Packaging != "" {
+		identity["packaging"] = observed.Identity.Packaging
+	}
+	if observed.Identity.UnitCount >= 1 {
+		identity["unit_count"] = observed.Identity.UnitCount
+	}
 	signals := bson.A{}
 	for _, signal := range observed.StockSignals {
 		signals = append(signals, signal)

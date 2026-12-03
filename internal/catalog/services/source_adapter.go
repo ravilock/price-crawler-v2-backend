@@ -47,6 +47,10 @@ func parseRoboCoreOffer(body string) (controlledObservation, error) {
 					field = &identity.Brand
 				case "modelo:":
 					field = &identity.Model
+				case "variante:":
+					field = &identity.Variant
+				case "embalagem:":
+					field = &identity.Packaging
 				}
 				if field != nil {
 					if *field != "" && normalizeText(*field) != normalizeText(cells[1]) {

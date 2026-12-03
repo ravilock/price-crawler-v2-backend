@@ -29,6 +29,12 @@ type jobRepository interface {
 	CompleteWith(context.Context, string, string, string, string, time.Time, time.Time) (bool, error)
 }
 
+// reviewRecorder creates the identity and anomaly reviews that a collection
+// cycle opens. It is optional so a worker without reviews still collects.
+type reviewRecorder interface {
+	EnsureReview(context.Context, bson.ObjectID, string, string, string, time.Time, *bson.ObjectID) error
+}
+
 // offerLifecycle keeps the failure count and pause state for one offer. The
 // recurring due time advances at the durable cycle start.
 type offerLifecycle interface {
@@ -86,6 +92,37 @@ func (s *CollectionService) WithJobs(jobs jobRepository, lifecycle offerLifecycl
 	s.jobs = jobs
 	s.lifecycle = lifecycle
 	return s
+}
+
+// WithReviews attaches the review recorder that opens identity and anomaly
+// reviews for a saved observation.
+func (s *CollectionService) WithReviews(reviews reviewRecorder) *CollectionService {
+	s.reviews = reviews
+	return s
+}
+
+// ensureReview opens the review for a cycle that needs a manual decision. Its
+// error leaves the cycle open, so recovery saves the review before the cycle
+// closes.
+func (s *CollectionService) ensureReview(ctx context.Context, job models.CollectionJob, offerID bson.ObjectID, result offerRunResult) error {
+	if s.reviews == nil {
+		return nil
+	}
+	kind := ""
+	switch result.outcome {
+	case models.JobOutcomeIdentityReview:
+		kind = models.ReviewKindIdentity
+	case models.JobOutcomeHeld:
+		kind = models.ReviewKindAnomaly
+	default:
+		return nil
+	}
+	var productID *bson.ObjectID
+	if offer, err := s.repository.ActiveOffer(ctx, offerID); err == nil && offer.Link != nil {
+		id := offer.Link.ProductID
+		productID = &id
+	}
+	return s.reviews.EnsureReview(ctx, offerID, job.ID, kind, result.reason, result.collectedAt, productID)
 }
 
 func (s *CollectionService) jobLease() time.Duration { return 90 * time.Second }
@@ -215,6 +252,11 @@ func (s *CollectionService) recordOfferRun(ctx context.Context, job models.Colle
 		_, err = s.jobs.CompleteWith(ctx, job.ID, token, outcome, result.reason, result.collectedAt, now)
 		return err
 	default:
+		// A review must exist before the cycle closes. If the write stops, the
+		// cycle stays open and recovery saves the review from the observation.
+		if err := s.ensureReview(ctx, job, offerID, result); err != nil {
+			return err
+		}
 		if _, err := s.lifecycle.ResetOfferFailures(ctx, offerID, now); err != nil {
 			return err
 		}
