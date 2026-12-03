@@ -17,7 +17,7 @@ type groupStore interface {
 	InsertGroup(context.Context, models.Group) error
 	ListGroups(context.Context, bson.ObjectID) ([]models.GroupView, error)
 	GetGroup(context.Context, bson.ObjectID, bson.ObjectID) (models.Group, error)
-	RenameGroup(context.Context, bson.ObjectID, bson.ObjectID, string, string, time.Time) (models.Group, error)
+	RenameGroup(context.Context, bson.ObjectID, bson.ObjectID, string, time.Time) (models.Group, error)
 	DeleteGroup(context.Context, bson.ObjectID, bson.ObjectID, time.Time) (models.Group, error)
 	StopGroupItems(context.Context, bson.ObjectID, bson.ObjectID, time.Time) error
 	RemoveGroupTombstone(context.Context, bson.ObjectID, bson.ObjectID) error
@@ -26,10 +26,12 @@ type groupStore interface {
 	FindItem(context.Context, bson.ObjectID, bson.ObjectID, bson.ObjectID) (models.GroupItem, error)
 	RemoveItem(context.Context, bson.ObjectID, models.GroupItem, time.Time) (models.GroupItem, error)
 	RemoveItemTombstone(context.Context, bson.ObjectID, bson.ObjectID) error
+	DeleteItem(context.Context, bson.ObjectID, bson.ObjectID) error
 	ListItems(context.Context, bson.ObjectID, bson.ObjectID) ([]models.GroupItemView, error)
 	ItemView(context.Context, bson.ObjectID, bson.ObjectID) (models.GroupItemView, error)
-	FlushGroupAudits(context.Context, bson.ObjectID) error
-	FlushItemAudits(context.Context, bson.ObjectID) error
+	FlushGroupAudits(context.Context, bson.ObjectID, bson.ObjectID) error
+	FlushItemAudits(context.Context, bson.ObjectID, bson.ObjectID) error
+	FlushGroupItemAudits(context.Context, bson.ObjectID, bson.ObjectID) error
 }
 
 // GroupService manages private interest groups and their catalog products.
@@ -77,7 +79,7 @@ func (s *GroupService) Create(ctx context.Context, owner bson.ObjectID, name str
 	if err := s.store.InsertGroup(ctx, group); err != nil {
 		return models.Group{}, err
 	}
-	if err := s.store.FlushGroupAudits(ctx, id); err != nil {
+	if err := s.store.FlushGroupAudits(ctx, owner, id); err != nil {
 		return models.Group{}, err
 	}
 	return group, nil
@@ -102,15 +104,11 @@ func (s *GroupService) Rename(ctx context.Context, owner, id bson.ObjectID, name
 	if err != nil {
 		return models.Group{}, err
 	}
-	group, err := s.store.GetGroup(ctx, owner, id)
+	updated, err := s.store.RenameGroup(ctx, owner, id, trimmed, s.clock.Now())
 	if err != nil {
 		return models.Group{}, err
 	}
-	updated, err := s.store.RenameGroup(ctx, owner, id, trimmed, group.Name, s.clock.Now())
-	if err != nil {
-		return models.Group{}, err
-	}
-	if err := s.store.FlushGroupAudits(ctx, id); err != nil {
+	if err := s.store.FlushGroupAudits(ctx, owner, id); err != nil {
 		return models.Group{}, err
 	}
 	return updated, nil
@@ -126,7 +124,10 @@ func (s *GroupService) Delete(ctx context.Context, owner, id bson.ObjectID) erro
 	if err := s.store.StopGroupItems(ctx, owner, id, now); err != nil {
 		return err
 	}
-	if err := s.store.FlushGroupAudits(ctx, id); err != nil {
+	if err := s.store.FlushGroupItemAudits(ctx, owner, id); err != nil {
+		return err
+	}
+	if err := s.store.FlushGroupAudits(ctx, owner, id); err != nil {
 		return err
 	}
 	if err := s.store.RemoveGroupItemTombstones(ctx, owner, id); err != nil {
@@ -160,7 +161,13 @@ func (s *GroupService) AddProduct(ctx context.Context, owner, groupID, productID
 	if err := s.store.AddItem(ctx, item); err != nil {
 		return models.GroupItemView{}, err
 	}
-	if err := s.store.FlushItemAudits(ctx, id); err != nil {
+	// A concurrent group deletion can stop items between the liveness check and
+	// this insert. Re-check and remove the orphan so no live item survives.
+	if _, err := s.store.GetGroup(ctx, owner, groupID); err != nil {
+		_ = s.store.DeleteItem(ctx, owner, id)
+		return models.GroupItemView{}, err
+	}
+	if err := s.store.FlushItemAudits(ctx, owner, id); err != nil {
 		return models.GroupItemView{}, err
 	}
 	return s.store.ItemView(ctx, owner, id)
@@ -178,7 +185,7 @@ func (s *GroupService) RemoveProduct(ctx context.Context, owner, groupID, produc
 	if _, err := s.store.RemoveItem(ctx, owner, item, s.clock.Now()); err != nil {
 		return err
 	}
-	if err := s.store.FlushItemAudits(ctx, item.ID); err != nil {
+	if err := s.store.FlushItemAudits(ctx, owner, item.ID); err != nil {
 		return err
 	}
 	return s.store.RemoveItemTombstone(ctx, owner, item.ID)

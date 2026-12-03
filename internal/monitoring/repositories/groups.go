@@ -94,23 +94,31 @@ func (r *GroupRepository) GetGroup(ctx context.Context, owner, id bson.ObjectID)
 }
 
 // RenameGroup changes one live group name and appends its rename audit entry.
-func (r *GroupRepository) RenameGroup(ctx context.Context, owner, id bson.ObjectID, name, previousName string, now time.Time) (models.Group, error) {
+// The update pipeline reads the previous name server-side, so the audit stays
+// correct when two renames race.
+func (r *GroupRepository) RenameGroup(ctx context.Context, owner, id bson.ObjectID, name string, now time.Time) (models.Group, error) {
 	var group models.Group
+	eventKey := "group_rename:" + id.Hex() + ":" + bson.NewObjectID().Hex()
+	update := mongo.Pipeline{bson.D{{Key: "$set", Value: bson.M{
+		"name":       bson.M{"$literal": name},
+		"updated_at": now,
+		"pending_audits": bson.M{"$concatArrays": bson.A{
+			bson.M{"$ifNull": bson.A{"$pending_audits", bson.A{}}},
+			bson.A{bson.M{
+				"event_key":   bson.M{"$literal": eventKey},
+				"action":      models.AuditActionGroupRename,
+				"actor_id":    owner,
+				"entity_id":   "$_id",
+				"entity_type": models.AuditEntityInterestGroup,
+				"time":        now,
+				"before":      bson.M{"name": "$name"},
+				"after":       bson.M{"name": bson.M{"$literal": name}},
+			}},
+		}},
+	}}}}
 	err := r.groups.FindOneAndUpdate(ctx,
 		bson.M{"_id": id, "owner_id": owner, "deleted_at": nil},
-		bson.M{
-			"$set": bson.M{"name": name, "updated_at": now},
-			"$push": bson.M{"pending_audits": models.PendingAudit{
-				EventKey:   auditEventKey(models.AuditActionGroupRename, id) + ":" + bson.NewObjectID().Hex(),
-				Action:     models.AuditActionGroupRename,
-				ActorID:    owner,
-				EntityID:   id,
-				EntityType: models.AuditEntityInterestGroup,
-				Time:       now,
-				Before:     &bson.M{"name": previousName},
-				After:      bson.M{"name": name},
-			}},
-		},
+		update,
 		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&group)
 	return group, storageError(err)
 }
@@ -250,11 +258,11 @@ func (r *GroupRepository) ItemView(ctx context.Context, owner, itemID bson.Objec
 
 // FlushGroupAudits saves each pending group audit entry by unique event_key and
 // pulls only the entry it saved.
-func (r *GroupRepository) FlushGroupAudits(ctx context.Context, groupID bson.ObjectID) error {
+func (r *GroupRepository) FlushGroupAudits(ctx context.Context, owner, groupID bson.ObjectID) error {
 	var group struct {
 		PendingAudits []models.PendingAudit `bson:"pending_audits"`
 	}
-	err := r.groups.FindOne(ctx, bson.M{"_id": groupID},
+	err := r.groups.FindOne(ctx, bson.M{"_id": groupID, "owner_id": owner},
 		options.FindOne().SetProjection(bson.M{"pending_audits": 1})).Decode(&group)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return monitoring.ErrNotFound
@@ -262,15 +270,15 @@ func (r *GroupRepository) FlushGroupAudits(ctx context.Context, groupID bson.Obj
 	if err != nil {
 		return monitoring.ErrUnavailable
 	}
-	return r.flushAudits(ctx, r.groups, groupID, group.PendingAudits)
+	return r.flushAudits(ctx, r.groups, owner, groupID, group.PendingAudits)
 }
 
 // FlushItemAudits saves each pending item audit entry and pulls the flushed entry.
-func (r *GroupRepository) FlushItemAudits(ctx context.Context, itemID bson.ObjectID) error {
+func (r *GroupRepository) FlushItemAudits(ctx context.Context, owner, itemID bson.ObjectID) error {
 	var item struct {
 		PendingAudits []models.PendingAudit `bson:"pending_audits"`
 	}
-	err := r.items.FindOne(ctx, bson.M{"_id": itemID},
+	err := r.items.FindOne(ctx, bson.M{"_id": itemID, "owner_id": owner},
 		options.FindOne().SetProjection(bson.M{"pending_audits": 1})).Decode(&item)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return monitoring.ErrNotFound
@@ -278,10 +286,42 @@ func (r *GroupRepository) FlushItemAudits(ctx context.Context, itemID bson.Objec
 	if err != nil {
 		return monitoring.ErrUnavailable
 	}
-	return r.flushAudits(ctx, r.items, itemID, item.PendingAudits)
+	return r.flushAudits(ctx, r.items, owner, itemID, item.PendingAudits)
 }
 
-func (r *GroupRepository) flushAudits(ctx context.Context, collection *mongo.Collection, id bson.ObjectID, pending []models.PendingAudit) error {
+// FlushGroupItemAudits flushes every pending item audit entry of one group.
+func (r *GroupRepository) FlushGroupItemAudits(ctx context.Context, owner, groupID bson.ObjectID) error {
+	cursor, err := r.items.Find(ctx, bson.M{
+		"group_id": groupID, "owner_id": owner,
+		"pending_audits": bson.M{"$exists": true, "$ne": bson.A{}},
+	}, options.Find().SetProjection(bson.M{"_id": 1}))
+	if err != nil {
+		return monitoring.ErrUnavailable
+	}
+	var items []struct {
+		ID bson.ObjectID `bson:"_id"`
+	}
+	if err := cursor.All(ctx, &items); err != nil {
+		return monitoring.ErrUnavailable
+	}
+	for _, item := range items {
+		if err := r.FlushItemAudits(ctx, owner, item.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteItem removes one item regardless of its tombstone state.
+func (r *GroupRepository) DeleteItem(ctx context.Context, owner, itemID bson.ObjectID) error {
+	_, err := r.items.DeleteOne(ctx, bson.M{"_id": itemID, "owner_id": owner})
+	if err != nil {
+		return monitoring.ErrUnavailable
+	}
+	return nil
+}
+
+func (r *GroupRepository) flushAudits(ctx context.Context, collection *mongo.Collection, owner, id bson.ObjectID, pending []models.PendingAudit) error {
 	for _, entry := range pending {
 		record := models.AuditRecord{
 			ID: bson.NewObjectID(), EventKey: entry.EventKey, ActorID: entry.ActorID,
@@ -291,7 +331,7 @@ func (r *GroupRepository) flushAudits(ctx context.Context, collection *mongo.Col
 		if err := r.audits.Record(ctx, record); err != nil {
 			return err
 		}
-		_, err := collection.UpdateOne(ctx, bson.M{"_id": id},
+		_, err := collection.UpdateOne(ctx, bson.M{"_id": id, "owner_id": owner},
 			bson.M{"$pull": bson.M{"pending_audits": bson.M{"event_key": entry.EventKey}}})
 		if err != nil {
 			return monitoring.ErrUnavailable

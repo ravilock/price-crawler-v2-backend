@@ -70,13 +70,10 @@ func TestGroupGetReturnsItemsAndCount(t *testing.T) {
 	require.Len(t, view.Items, 1)
 }
 
-func TestGroupRenameUsesCurrentNameAndFlushes(t *testing.T) {
+func TestGroupRenameFlushes(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	owner, id := bson.NewObjectID(), bson.NewObjectID()
-	store := &groupServiceTestStore{
-		group:   models.Group{ID: id, Name: "Old"},
-		renamed: models.Group{ID: id, Name: "New"},
-	}
+	store := &groupServiceTestStore{renamed: models.Group{ID: id, Name: "New"}}
 	service := NewGroupService(store)
 	service.SetClock(fixedClock{now: now})
 
@@ -84,7 +81,6 @@ func TestGroupRenameUsesCurrentNameAndFlushes(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "New", group.Name)
-	require.Equal(t, "Old", store.renamePrev)
 	require.Equal(t, 1, store.flushGroupCalls)
 }
 
@@ -165,27 +161,65 @@ func TestGroupRemoveProductFlushesAndRemovesTombstone(t *testing.T) {
 	require.True(t, store.removeItemCalled)
 }
 
+func TestGroupAddProductRemovesOrphanWhenGroupDeleted(t *testing.T) {
+	owner, groupID, productID := bson.NewObjectID(), bson.NewObjectID(), bson.NewObjectID()
+	store := &groupServiceTestStore{
+		itemView: models.GroupItemView{ProductID: productID},
+		getResults: []groupGetResult{
+			{group: models.Group{ID: groupID}},
+			{err: monitoring.ErrNotFound},
+		},
+	}
+	service := NewGroupService(store)
+
+	_, err := service.AddProduct(t.Context(), owner, groupID, productID)
+
+	require.ErrorIs(t, err, monitoring.ErrNotFound)
+	require.True(t, store.deleteItemCalled, "an orphan item must be removed")
+	require.Equal(t, 0, store.flushItemCalls, "an orphan add must not record an audit")
+}
+
+func TestGroupDeleteFlushesItemAudits(t *testing.T) {
+	owner, id := bson.NewObjectID(), bson.NewObjectID()
+	store := &groupServiceTestStore{deleted: models.Group{ID: id}}
+	service := NewGroupService(store)
+
+	err := service.Delete(t.Context(), owner, id)
+
+	require.NoError(t, err)
+	require.True(t, store.flushGroupItemsCalled, "item audits must flush before tombstone removal")
+	require.True(t, store.removeItemsCalled)
+}
+
+type groupGetResult struct {
+	group models.Group
+	err   error
+}
+
 type groupServiceTestStore struct {
-	group             models.Group
-	getErr            error
-	groupViews        []models.GroupView
-	itemViews         []models.GroupItemView
-	renamed           models.Group
-	renamePrev        string
-	deleted           models.Group
-	productErr        error
-	insertedGroup     models.Group
-	addErr            error
-	insertedItem      models.GroupItem
-	item              models.GroupItem
-	itemView          models.GroupItemView
-	findErr           error
-	stopItemsCalled   bool
-	removeItemsCalled bool
-	removeGroupCalled bool
-	removeItemCalled  bool
-	flushGroupCalls   int
-	flushItemCalls    int
+	group                 models.Group
+	getErr                error
+	getResults            []groupGetResult
+	getIndex              int
+	groupViews            []models.GroupView
+	itemViews             []models.GroupItemView
+	renamed               models.Group
+	deleted               models.Group
+	productErr            error
+	insertedGroup         models.Group
+	addErr                error
+	insertedItem          models.GroupItem
+	item                  models.GroupItem
+	itemView              models.GroupItemView
+	findErr               error
+	stopItemsCalled       bool
+	removeItemsCalled     bool
+	removeGroupCalled     bool
+	removeItemCalled      bool
+	deleteItemCalled      bool
+	flushGroupItemsCalled bool
+	flushGroupCalls       int
+	flushItemCalls        int
 }
 
 func (s *groupServiceTestStore) CheckProduct(context.Context, bson.ObjectID) error {
@@ -199,10 +233,16 @@ func (s *groupServiceTestStore) ListGroups(context.Context, bson.ObjectID) ([]mo
 	return s.groupViews, nil
 }
 func (s *groupServiceTestStore) GetGroup(context.Context, bson.ObjectID, bson.ObjectID) (models.Group, error) {
+	if len(s.getResults) > 0 {
+		result := s.getResults[s.getIndex]
+		if s.getIndex < len(s.getResults)-1 {
+			s.getIndex++
+		}
+		return result.group, result.err
+	}
 	return s.group, s.getErr
 }
-func (s *groupServiceTestStore) RenameGroup(_ context.Context, _, _ bson.ObjectID, _, previous string, _ time.Time) (models.Group, error) {
-	s.renamePrev = previous
+func (s *groupServiceTestStore) RenameGroup(_ context.Context, _, _ bson.ObjectID, _ string, _ time.Time) (models.Group, error) {
 	return s.renamed, nil
 }
 func (s *groupServiceTestStore) DeleteGroup(context.Context, bson.ObjectID, bson.ObjectID, time.Time) (models.Group, error) {
@@ -240,11 +280,19 @@ func (s *groupServiceTestStore) ListItems(context.Context, bson.ObjectID, bson.O
 func (s *groupServiceTestStore) ItemView(context.Context, bson.ObjectID, bson.ObjectID) (models.GroupItemView, error) {
 	return s.itemView, nil
 }
-func (s *groupServiceTestStore) FlushGroupAudits(context.Context, bson.ObjectID) error {
+func (s *groupServiceTestStore) FlushGroupAudits(context.Context, bson.ObjectID, bson.ObjectID) error {
 	s.flushGroupCalls++
 	return nil
 }
-func (s *groupServiceTestStore) FlushItemAudits(context.Context, bson.ObjectID) error {
+func (s *groupServiceTestStore) FlushItemAudits(context.Context, bson.ObjectID, bson.ObjectID) error {
 	s.flushItemCalls++
+	return nil
+}
+func (s *groupServiceTestStore) FlushGroupItemAudits(context.Context, bson.ObjectID, bson.ObjectID) error {
+	s.flushGroupItemsCalled = true
+	return nil
+}
+func (s *groupServiceTestStore) DeleteItem(context.Context, bson.ObjectID, bson.ObjectID) error {
+	s.deleteItemCalled = true
 	return nil
 }

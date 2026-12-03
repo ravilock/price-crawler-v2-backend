@@ -32,16 +32,17 @@ func TestGroupRepositoryConsecutiveAuditsRecover(t *testing.T) {
 			Time: now, After: bson.M{"name": "First"},
 		}},
 	}))
-	require.NoError(t, repo.FlushGroupAudits(t.Context(), groupID))
+	require.NoError(t, repo.FlushGroupAudits(t.Context(), owner, groupID))
 
-	_, err := repo.RenameGroup(t.Context(), owner, groupID, "Second", "First", now)
+	_, err := repo.RenameGroup(t.Context(), owner, groupID, "Second", now)
 	require.NoError(t, err)
-	_, err = repo.RenameGroup(t.Context(), owner, groupID, "Third", "Second", now)
+	_, err = repo.RenameGroup(t.Context(), owner, groupID, "Third", now)
 	require.NoError(t, err)
-	require.NoError(t, repo.FlushGroupAudits(t.Context(), groupID))
+	require.NoError(t, repo.FlushGroupAudits(t.Context(), owner, groupID))
 
 	require.Equal(t, int64(1), countAudit(t, app, models.AuditActionGroupCreate, groupID))
 	require.Equal(t, int64(2), countAudit(t, app, models.AuditActionGroupRename, groupID))
+	require.ElementsMatch(t, []string{"First", "Second"}, renameAuditBefores(t, app, groupID))
 }
 
 // TestGroupRepositoryDuplicateItemAndDelete proves the partial unique index
@@ -68,7 +69,7 @@ func TestGroupRepositoryDuplicateItemAndDelete(t *testing.T) {
 	_, err := repo.DeleteGroup(t.Context(), owner, groupID, now)
 	require.NoError(t, err)
 	require.NoError(t, repo.StopGroupItems(t.Context(), owner, groupID, now))
-	require.NoError(t, repo.FlushGroupAudits(t.Context(), groupID))
+	require.NoError(t, repo.FlushGroupAudits(t.Context(), owner, groupID))
 	require.NoError(t, repo.RemoveGroupItemTombstones(t.Context(), owner, groupID))
 	require.NoError(t, repo.RemoveGroupTombstone(t.Context(), owner, groupID))
 
@@ -96,6 +97,24 @@ func seedGroupProduct(t *testing.T, db *mongo.Database, id bson.ObjectID, now ti
 func countAudit(t *testing.T, db *mongo.Database, action string, entityID bson.ObjectID) int64 {
 	t.Helper()
 	return countCollection(t, db, "monitoring_audit", bson.M{"action": action, "entity_id": entityID})
+}
+
+func renameAuditBefores(t *testing.T, db *mongo.Database, entityID bson.ObjectID) []string {
+	t.Helper()
+	cursor, err := db.Collection("monitoring_audit").Find(t.Context(),
+		bson.M{"action": models.AuditActionGroupRename, "entity_id": entityID})
+	require.NoError(t, err)
+	var rows []struct {
+		Before struct {
+			Name string `bson:"name"`
+		} `bson:"before"`
+	}
+	require.NoError(t, cursor.All(t.Context(), &rows))
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		names = append(names, row.Before.Name)
+	}
+	return names
 }
 
 func countCollection(t *testing.T, db *mongo.Database, name string, filter bson.M) int64 {
