@@ -1,0 +1,117 @@
+//go:build integration
+
+package repositories
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring"
+	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/models"
+	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+)
+
+// TestGroupRepositoryConsecutiveAuditsRecover proves that two consecutive
+// renames saved before one flush record two distinct rename audit entries.
+func TestGroupRepositoryConsecutiveAuditsRecover(t *testing.T) {
+	t.Parallel()
+	app, admin := monitoringTestDatabases(t)
+	repo := NewGroupRepository(app)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	owner, groupID := bson.NewObjectID(), bson.NewObjectID()
+	t.Cleanup(func() { cleanupGroup(t, admin, owner, groupID, nil) })
+
+	require.NoError(t, repo.InsertGroup(t.Context(), models.Group{
+		ID: groupID, OwnerID: owner, Name: "First", CreatedAt: now, UpdatedAt: now,
+		PendingAudits: []models.PendingAudit{{
+			EventKey: "group_create:" + groupID.Hex(), Action: models.AuditActionGroupCreate,
+			ActorID: owner, EntityID: groupID, EntityType: models.AuditEntityInterestGroup,
+			Time: now, After: bson.M{"name": "First"},
+		}},
+	}))
+	require.NoError(t, repo.FlushGroupAudits(t.Context(), groupID))
+
+	_, err := repo.RenameGroup(t.Context(), owner, groupID, "Second", "First", now)
+	require.NoError(t, err)
+	_, err = repo.RenameGroup(t.Context(), owner, groupID, "Third", "Second", now)
+	require.NoError(t, err)
+	require.NoError(t, repo.FlushGroupAudits(t.Context(), groupID))
+
+	require.Equal(t, int64(1), countAudit(t, app, models.AuditActionGroupCreate, groupID))
+	require.Equal(t, int64(2), countAudit(t, app, models.AuditActionGroupRename, groupID))
+}
+
+// TestGroupRepositoryDuplicateItemAndDelete proves the partial unique index
+// rejects a duplicate live product, and deletion removes the group and item
+// while the catalog product stays.
+func TestGroupRepositoryDuplicateItemAndDelete(t *testing.T) {
+	t.Parallel()
+	app, admin := monitoringTestDatabases(t)
+	repo := NewGroupRepository(app)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	owner, groupID, productID := bson.NewObjectID(), bson.NewObjectID(), bson.NewObjectID()
+	t.Cleanup(func() { cleanupGroup(t, admin, owner, groupID, []bson.ObjectID{productID}) })
+
+	seedGroupProduct(t, app, productID, now)
+	require.NoError(t, repo.InsertGroup(t.Context(), models.Group{
+		ID: groupID, OwnerID: owner, Name: "Group", CreatedAt: now, UpdatedAt: now,
+	}))
+
+	first := models.GroupItem{ID: bson.NewObjectID(), GroupID: groupID, OwnerID: owner, ProductID: productID, CreatedAt: now}
+	require.NoError(t, repo.AddItem(t.Context(), first))
+	duplicate := models.GroupItem{ID: bson.NewObjectID(), GroupID: groupID, OwnerID: owner, ProductID: productID, CreatedAt: now}
+	require.ErrorIs(t, repo.AddItem(t.Context(), duplicate), monitoring.ErrGroupDuplicate)
+
+	_, err := repo.DeleteGroup(t.Context(), owner, groupID, now)
+	require.NoError(t, err)
+	require.NoError(t, repo.StopGroupItems(t.Context(), owner, groupID, now))
+	require.NoError(t, repo.FlushGroupAudits(t.Context(), groupID))
+	require.NoError(t, repo.RemoveGroupItemTombstones(t.Context(), owner, groupID))
+	require.NoError(t, repo.RemoveGroupTombstone(t.Context(), owner, groupID))
+
+	var group models.Group
+	err = app.Collection("interest_groups").FindOne(t.Context(), bson.M{"_id": groupID}).Decode(&group)
+	require.ErrorIs(t, err, mongo.ErrNoDocuments)
+	require.Equal(t, int64(0), countCollection(t, app, "interest_group_items", bson.M{"group_id": groupID}))
+	require.Equal(t, int64(1), countAudit(t, app, models.AuditActionGroupDelete, groupID))
+
+	// The catalog product stays untouched.
+	require.Equal(t, int64(1), countCollection(t, app, "product_identities", bson.M{"_id": productID}))
+}
+
+func seedGroupProduct(t *testing.T, db *mongo.Database, id bson.ObjectID, now time.Time) {
+	t.Helper()
+	_, err := db.Collection("product_identities").InsertOne(t.Context(), bson.M{
+		"_id": id, "title_normalized": "group product " + id.Hex(), "brand": "Brand", "model": "Model",
+		"variant":    bson.M{"description": "Black"},
+		"packaging":  bson.M{"description": "spool", "unit_count": int32(1)},
+		"created_at": now, "updated_at": now,
+	})
+	require.NoError(t, err)
+}
+
+func countAudit(t *testing.T, db *mongo.Database, action string, entityID bson.ObjectID) int64 {
+	t.Helper()
+	return countCollection(t, db, "monitoring_audit", bson.M{"action": action, "entity_id": entityID})
+}
+
+func countCollection(t *testing.T, db *mongo.Database, name string, filter bson.M) int64 {
+	t.Helper()
+	count, err := db.Collection(name).CountDocuments(t.Context(), filter)
+	require.NoError(t, err)
+	return count
+}
+
+func cleanupGroup(t *testing.T, admin *mongo.Database, owner, groupID bson.ObjectID, products []bson.ObjectID) {
+	t.Helper()
+	ctx := context.Background()
+	_, _ = admin.Collection("interest_group_items").DeleteMany(ctx, bson.M{"owner_id": owner})
+	_, _ = admin.Collection("interest_groups").DeleteMany(ctx, bson.M{"owner_id": owner})
+	_, _ = admin.Collection("monitoring_audit").DeleteMany(ctx, bson.M{"entity_id": groupID})
+	if len(products) > 0 {
+		_, _ = admin.Collection("product_identities").DeleteMany(ctx, bson.M{"_id": bson.M{"$in": products}})
+	}
+}
