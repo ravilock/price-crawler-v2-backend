@@ -266,15 +266,7 @@ func (f groupFixture) request(service groupServiceStub, role, method, path, body
 		return identity.Claims{Subject: "verified-subject", Name: "Owner", Email: "owner@example.test", Roles: []string{role}}, nil
 	}
 	handler := handlers.NewGroupHandler(service, logger)
-	authenticate := identity.AuthenticateToken(verify)
-	authorize := identity.AuthorizeProfile(profiles, logger, "entrepreneur")
-	server.GET(f.listPath(), handler.List, authenticate, authorize)
-	server.POST(f.listPath(), handler.Create, authenticate, authorize)
-	server.GET("/api/v1/interest-groups/:groupId", handler.Detail, authenticate, authorize)
-	server.PATCH("/api/v1/interest-groups/:groupId", handler.Rename, authenticate, authorize)
-	server.DELETE("/api/v1/interest-groups/:groupId", handler.Delete, authenticate, authorize)
-	server.POST("/api/v1/interest-groups/:groupId/products", handler.AddProduct, authenticate, authorize)
-	server.DELETE("/api/v1/interest-groups/:groupId/products/:productId", handler.RemoveProduct, authenticate, authorize)
+	httpapi.RegisterGroupEndpoints(server, verify, profiles, handler, logger)
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer test")
 	req.Header.Set("Content-Type", "application/json")

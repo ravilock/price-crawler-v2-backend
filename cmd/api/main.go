@@ -175,6 +175,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	notificationService := services.NewNotificationService(monitoringStore)
 	notificationHandler := handlers.NewNotificationHandler(notificationService, logger)
 	httpapi.RegisterNotificationEndpoints(router, verifier.Verify, profiles, notificationHandler, logger)
+	groupService := services.NewGroupService(repositories.NewGroupRepository(database))
+	groupHandler := handlers.NewGroupHandler(groupService, logger)
+	httpapi.RegisterGroupEndpoints(router, verifier.Verify, profiles, groupHandler, logger)
 	server := &http.Server{
 		Addr: ":8080", Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,

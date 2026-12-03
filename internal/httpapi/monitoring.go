@@ -41,3 +41,17 @@ func RegisterNotificationEndpoints(server *echo.Echo, verify identity.VerifyAcce
 	server.PATCH("/api/v1/notifications/:notificationId/read", handler.MarkRead, authenticate, authorize)
 	server.POST("/api/v1/notifications/read", handler.MarkManyRead, authenticate, authorize)
 }
+
+// RegisterGroupEndpoints adds the private interest-group routes.
+func RegisterGroupEndpoints(server *echo.Echo, verify identity.VerifyAccessToken, profiles identity.ProfileStore, handler *handlers.GroupHandler, logger *slog.Logger) {
+	authenticate := identity.AuthenticateToken(verify)
+	authorize := identity.AuthorizeProfile(profiles, logger, "entrepreneur")
+
+	server.GET("/api/v1/interest-groups", handler.List, authenticate, authorize)
+	server.POST("/api/v1/interest-groups", handler.Create, authenticate, authorize)
+	server.GET("/api/v1/interest-groups/:groupId", handler.Detail, authenticate, authorize)
+	server.PATCH("/api/v1/interest-groups/:groupId", handler.Rename, authenticate, authorize)
+	server.DELETE("/api/v1/interest-groups/:groupId", handler.Delete, authenticate, authorize)
+	server.POST("/api/v1/interest-groups/:groupId/products", handler.AddProduct, authenticate, authorize)
+	server.DELETE("/api/v1/interest-groups/:groupId/products/:productId", handler.RemoveProduct, authenticate, authorize)
+}
