@@ -64,11 +64,11 @@ func parseControlledOffer(source sourceDocument, body io.Reader) (controlledObse
 		}
 	}
 	identity := collectedIdentity{
-		GTIN: fields["data-gtin"], Brand: fields["data-brand"], Model: fields["data-model"],
+		GTIN: fields["data-gtin"], Brand: fields["data-brand"], Model: fields["data-model"], Title: fields["data-title"],
 		Variant: fields["data-variant"], Packaging: fields["data-package"], UnitCount: unitCount,
 	}
 	if fields["data-price"] == "" && fields["data-payment"] == "" && fields["data-currency"] == "" && availability != "available" {
-		return controlledObservation{Identity: identity, Availability: availability, StockSignals: signals}, nil
+		return controlledObservation{Identity: identity, Availability: availability, StockSignals: signals, ImageURL: fields["data-image"]}, nil
 	}
 	if fields["data-currency"] != "BRL" || (fields["data-payment"] != "pix" && fields["data-payment"] != "cash") || fields["data-restricted"] != "" {
 		return controlledObservation{}, invalid
@@ -96,5 +96,5 @@ func parseControlledOffer(source sourceDocument, body io.Reader) (controlledObse
 	if amount < 1 || amount > 9007199254740991 {
 		return controlledObservation{}, invalid
 	}
-	return controlledObservation{Identity: identity, Availability: availability, StockSignals: signals, PriceCents: amount, PaymentCondition: fields["data-payment"]}, nil
+	return controlledObservation{Identity: identity, Availability: availability, StockSignals: signals, PriceCents: amount, PaymentCondition: fields["data-payment"], ImageURL: fields["data-image"]}, nil
 }

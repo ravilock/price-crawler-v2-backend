@@ -5,12 +5,20 @@ import (
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
 )
 
-func ProductRecord(p models.ProductRecord) catalog.Product {
-	return catalog.Product{ID: p.ID.Hex(), Title: p.Title, Brand: p.Brand, Model: p.Model, Variant: p.Variant, Packaging: p.Packaging}
+func ProductRecord(p models.ProductRecord, image *catalog.ProductImage) catalog.Product {
+	return catalog.Product{ID: p.ID.Hex(), Title: p.Title, Brand: p.Brand, Model: p.Model, Variant: p.Variant, Packaging: p.Packaging, Image: image}
+}
+
+// ProductImage converts a stored offer image into its public shape.
+func ProductImage(image *models.OfferImage) *catalog.ProductImage {
+	if image == nil {
+		return nil
+	}
+	return &catalog.ProductImage{ContentType: image.ContentType, DataBase64: image.DataBase64, SourceURL: image.SourceURL}
 }
 
 func OperatorProduct(p models.ProductRecord) catalog.OperatorProduct {
-	return catalog.OperatorProduct{Product: ProductRecord(p), GTIN: p.GTIN}
+	return catalog.OperatorProduct{Product: ProductRecord(p, nil), GTIN: p.GTIN}
 }
 
 func OperatorOffer(o models.OfferRecord) catalog.OperatorOffer {

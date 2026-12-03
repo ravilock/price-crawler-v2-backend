@@ -8,12 +8,14 @@ import (
 )
 
 func TestRoboCoreOffer(t *testing.T) {
-	page := `<meta itemprop="gtin13" content="6971636402305"><meta itemprop="priceCurrency" content="BRL"><meta itemprop="price" content="113.05"><meta itemprop="availability" content="https://schema.org/InStock"><table><tr><td><b>Marca:</b></td><td>Creality</td></tr><tr><td><b>Modelo:</b></td><td>Hyper PETG</td></tr></table><script>"<span>R$</span>113<span class='comma-hidden'>,</span><span class='super_cents'>05</span> <div class='no_pix'>PIX</div>"</script>`
+	page := `<meta itemprop="name" content="Filamento Hyper PETG"><meta property="og:image" content="https://cdn.example/petg.png"><meta itemprop="gtin13" content="6971636402305"><meta itemprop="priceCurrency" content="BRL"><meta itemprop="price" content="113.05"><meta itemprop="availability" content="https://schema.org/InStock"><table><tr><td><b>Marca:</b></td><td>Creality</td></tr><tr><td><b>Modelo:</b></td><td>Hyper PETG</td></tr></table><script>"<span>R$</span>113<span class='comma-hidden'>,</span><span class='super_cents'>05</span> <div class='no_pix'>PIX</div>"</script>`
 	got, err := parseRoboCoreOffer(page)
 	require.NoError(t, err)
 	require.Equal(t, "6971636402305", got.Identity.GTIN)
 	require.Equal(t, "Creality", got.Identity.Brand)
 	require.Equal(t, "Hyper PETG", got.Identity.Model)
+	require.Equal(t, "Filamento Hyper PETG", got.Identity.Title)
+	require.Equal(t, "https://cdn.example/petg.png", got.ImageURL)
 	require.Equal(t, "available", got.Availability)
 	require.EqualValues(t, 11305, got.PriceCents)
 	require.Equal(t, "pix", got.PaymentCondition)

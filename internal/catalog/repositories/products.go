@@ -6,6 +6,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"regexp"
 	"time"
 )
 
@@ -35,6 +36,33 @@ func (s *PublicStore) FindProduct(ctx context.Context, id bson.ObjectID) (Produc
 		return ProductRecord{}, ErrNotFound
 	}
 	return saved, err
+}
+
+// FindProductsByGTIN returns products whose GTIN equals the observed value.
+func (s *PublicStore) FindProductsByGTIN(ctx context.Context, gtin string) ([]ProductRecord, error) {
+	return s.findProducts(ctx, bson.M{"gtin": gtin})
+}
+
+// FindProductsByBrandModel returns products whose brand and model match the
+// observed values case-insensitively.
+func (s *PublicStore) FindProductsByBrandModel(ctx context.Context, brand, model string) ([]ProductRecord, error) {
+	return s.findProducts(ctx, bson.M{
+		"brand": bson.M{"$regex": "^" + regexp.QuoteMeta(brand) + "$", "$options": "i"},
+		"model": bson.M{"$regex": "^" + regexp.QuoteMeta(model) + "$", "$options": "i"},
+	})
+}
+
+func (s *PublicStore) findProducts(ctx context.Context, filter bson.M) ([]ProductRecord, error) {
+	rows, err := s.products.Find(ctx, filter, options.Find().SetLimit(50))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close(ctx) }()
+	var docs []ProductRecord
+	if err := rows.All(ctx, &docs); err != nil {
+		return nil, err
+	}
+	return docs, nil
 }
 
 func (s *PublicStore) ListOperatorProducts(ctx context.Context, cursor string, limit int) (OperatorProductPage, error) {

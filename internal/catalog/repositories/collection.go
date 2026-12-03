@@ -135,3 +135,12 @@ func (r *Collection) SaveObservation(ctx context.Context, key string, offer bson
 	_, err := r.db.Collection("price_observations").InsertOne(ctx, record)
 	return err
 }
+
+// SaveOfferImage stores the collected page image on the offer. It overwrites
+// the previous image so one offer keeps a single image.
+func (r *Collection) SaveOfferImage(ctx context.Context, offer bson.ObjectID, image models.OfferImage) error {
+	_, err := r.db.Collection("catalog_offers").UpdateOne(ctx,
+		bson.M{"_id": offer},
+		bson.M{"$set": bson.M{"image": image, "updated_at": time.Now().UTC()}})
+	return err
+}

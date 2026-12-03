@@ -44,6 +44,7 @@ type CollectionService struct {
 	jobs              jobRepository
 	lifecycle         offerLifecycle
 	reviews           reviewRecorder
+	autoLink          autoLinkRepository
 	publicationEvents PublicationEventRecorder
 	mu                sync.Mutex
 	activityMu        sync.Mutex
@@ -55,6 +56,13 @@ type CollectionService struct {
 
 func (s *CollectionService) SetPublicationEventRecorder(recorder PublicationEventRecorder) {
 	s.publicationEvents = recorder
+}
+
+// WithAutoLinker attaches the product store used to auto-link a collected offer
+// to a canonical product before it is sent to identity review.
+func (s *CollectionService) WithAutoLinker(repo autoLinkRepository) *CollectionService {
+	s.autoLink = repo
+	return s
 }
 
 func (s *CollectionService) recordPublication(ctx context.Context, decision models.PublicationDecision) error {
@@ -486,6 +494,7 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 	if err := s.repository.SaveObservation(ctx, requestID, offerID, collected, source, observed); err != nil {
 		return result, &CollectionError{Code: "temporarily_unavailable"}
 	}
+	s.captureOfferImage(ctx, offer, source, observed)
 	decision, err := decidePublication(ctx, s.publications, requestID, offerID, s.now())
 	if err != nil {
 		return result, &CollectionError{Code: "temporarily_unavailable"}

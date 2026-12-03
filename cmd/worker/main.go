@@ -74,7 +74,7 @@ func run(ctx context.Context, logger *slog.Logger, command string) error {
 	publicationStore := catalogrepositories.NewPublication(database, nil)
 	reviewService := catalogservices.NewReviewService(catalogrepositories.NewReviews(database), publicStore)
 	collectionService := catalogservices.NewCollectionService(collectionStore, sourceStore, publicationStore, catalogrepositories.NewDomainAdmission(database)).
-		WithJobs(jobsStore, publicStore).WithReviews(reviewService)
+		WithJobs(jobsStore, publicStore).WithReviews(reviewService).WithAutoLinker(publicStore)
 	discoveryService := catalogservices.NewDiscoveryService(publicStore, jobsStore, sourceStore, catalogrepositories.NewDomainAdmission(database), capacity)
 
 	isWorker := command == "worker" || command == ""

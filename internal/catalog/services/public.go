@@ -49,6 +49,12 @@ func compareRows(rows []models.ComparisonRow, now time.Time) catalog.Comparison 
 		return result
 	}
 	result.Product = assemblers.Product(rows[0])
+	for _, row := range rows {
+		if row.OfferImage != nil {
+			result.Product.Image = assemblers.ProductImage(row.OfferImage)
+			break
+		}
+	}
 	seen := make(map[bson.ObjectID]bool)
 	var lowest int64
 	for _, row := range rows {

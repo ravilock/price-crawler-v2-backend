@@ -458,10 +458,11 @@ func (s *CollectionService) runOffer(ctx context.Context, job models.CollectionJ
 		s.logEvent(requestLog)
 		return offerRunResult{reason: "source_unreachable", retryAt: nextRetryAt(received, job.AttemptCount, time.Time{}), budgetable: true, requestCount: requestCount}
 	}
+	s.captureOfferImage(ctx, offer, source, observed)
 	requestLog.Outcome = storeOutcomeSuccess
 	requestLog.Duration = time.Since(requestLog.Time)
 	s.logEvent(requestLog)
-	if offer.Link == nil {
+	if offer.Link == nil && !s.tryAutoLink(ctx, offer, observed) {
 		return offerRunResult{outcome: models.JobOutcomeIdentityReview, collectedAt: collected}
 	}
 	decision, err := decidePublication(ctx, s.publications, requestID, offerID, s.now())

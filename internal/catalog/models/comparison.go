@@ -15,4 +15,5 @@ type ComparisonRow struct {
 	CollectedAt                    time.Time
 	PriceCents                     *int64
 	PaymentCondition               string
+	OfferImage                     *OfferImage
 }

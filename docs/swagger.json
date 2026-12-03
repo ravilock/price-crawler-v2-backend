@@ -3496,6 +3496,9 @@
                 "id": {
                     "type": "string"
                 },
+                "image": {
+                    "$ref": "#/definitions/catalog.ProductImage"
+                },
                 "model": {
                     "type": "string"
                 },
@@ -3581,6 +3584,9 @@
                 "id": {
                     "type": "string"
                 },
+                "image": {
+                    "$ref": "#/definitions/catalog.ProductImage"
+                },
                 "model": {
                     "type": "string"
                 },
@@ -3592,6 +3598,20 @@
                 },
                 "variant": {
                     "$ref": "#/definitions/catalog.Variant"
+                }
+            }
+        },
+        "catalog.ProductImage": {
+            "type": "object",
+            "properties": {
+                "contentType": {
+                    "type": "string"
+                },
+                "dataBase64": {
+                    "type": "string"
+                },
+                "sourceUrl": {
+                    "type": "string"
                 }
             }
         },

@@ -18,6 +18,7 @@ type CollectionAttempt struct {
 
 type CollectedIdentity struct {
 	GTIN, Brand, Model string
+	Title              string
 	Variant, Packaging string
 	UnitCount          int32
 }
@@ -28,6 +29,7 @@ type ControlledObservation struct {
 	StockSignals     []string
 	PriceCents       int64
 	PaymentCondition string
+	ImageURL         string
 }
 
 type PublicationObservation struct {

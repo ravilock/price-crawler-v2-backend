@@ -15,6 +15,12 @@ var (
 type Variant = models.Variant
 type Packaging = models.Packaging
 
+type ProductImage struct {
+	ContentType string `json:"contentType"`
+	DataBase64  string `json:"dataBase64"`
+	SourceURL   string `json:"sourceUrl,omitempty"`
+}
+
 type Product struct {
 	ID        string    `json:"id"`
 	Title     string    `json:"title"`
@@ -22,6 +28,7 @@ type Product struct {
 	Model     string    `json:"model,omitempty"`
 	Variant   Variant   `json:"variant"`
 	Packaging Packaging `json:"packaging"`
+	Image     *ProductImage `json:"image,omitempty"`
 }
 
 type Price struct {

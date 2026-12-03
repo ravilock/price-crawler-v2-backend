@@ -44,7 +44,7 @@ func TestPublishedRowDecodesProductIdentity(t *testing.T) {
 	require.NoError(t, err)
 	var row publishedRow
 	require.NoError(t, bson.Unmarshal(data, &row))
-	require.Equal(t, id.Hex(), publicProduct(row.Product).ID)
+	require.Equal(t, id.Hex(), publicProduct(row.Product, nil).ID)
 	require.Equal(t, "blue", row.Product.Variant.Description)
 	require.EqualValues(t, 1, row.Product.Packaging.UnitCount)
 }

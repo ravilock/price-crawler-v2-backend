@@ -25,15 +25,25 @@ func NewPublicStore(db *mongo.Database) *PublicStore {
 	return &PublicStore{products: db.Collection("product_identities")}
 }
 
-func publicProduct(p productDocument) Product {
-	return assemblers.ProductRecord(p)
+func publicProduct(p productDocument, image *models.OfferImage) Product {
+	return assemblers.ProductRecord(p, assemblers.ProductImage(image))
+}
+
+// productListRow decodes one grouped product row plus the offer image chosen
+// for it.
+type productListRow struct {
+	models.ProductRecord `bson:",inline"`
+	Offer                struct {
+		Image *models.OfferImage `bson:"image"`
+	} `bson:"offer"`
 }
 
 type publishedRow struct {
 	Product productDocument `bson:",inline"`
 	Offer   struct {
-		ID  bson.ObjectID `bson:"_id"`
-		URL string        `bson:"normalized_url"`
+		ID    bson.ObjectID     `bson:"_id"`
+		URL   string            `bson:"normalized_url"`
+		Image *models.OfferImage `bson:"image"`
 	} `bson:"offer"`
 	Source struct {
 		Name string `bson:"store_name"`
@@ -153,18 +163,23 @@ func (s *PublicStore) ListProducts(ctx context.Context, cursor string, limit int
 	}
 	pipeline := publishedPipeline(match)
 	pipeline = append(pipeline,
+		// Prefer a published offer that carries an image when several link to the
+		// same product.
+		bson.D{{Key: "$set", Value: bson.D{{Key: "_has_image", Value: bson.D{{Key: "$cond", Value: bson.A{
+			bson.D{{Key: "$ne", Value: bson.A{"$offer.image", nil}}}, 0, 1}}}}}}},
+		bson.D{{Key: "$sort", Value: bson.D{{Key: "_id", Value: 1}, {Key: "_has_image", Value: 1}}}},
 		bson.D{{Key: "$group", Value: bson.D{{Key: "_id", Value: "$_id"}, {Key: "product", Value: bson.D{{Key: "$first", Value: "$$ROOT"}}}}}},
 		bson.D{{Key: "$replaceRoot", Value: bson.D{{Key: "newRoot", Value: "$product"}}}},
 		bson.D{{Key: "$sort", Value: bson.D{{Key: "title_normalized", Value: 1}, {Key: "_id", Value: 1}}}},
 		bson.D{{Key: "$limit", Value: int64(limit + 1)}},
-		bson.D{{Key: "$project", Value: bson.D{{Key: "title_normalized", Value: 1}, {Key: "brand", Value: 1}, {Key: "model", Value: 1}, {Key: "variant", Value: 1}, {Key: "packaging", Value: 1}}}},
+		bson.D{{Key: "$project", Value: bson.D{{Key: "title_normalized", Value: 1}, {Key: "brand", Value: 1}, {Key: "model", Value: 1}, {Key: "variant", Value: 1}, {Key: "packaging", Value: 1}, {Key: "offer.image", Value: 1}}}},
 	)
 	rows, err := s.products.Aggregate(ctx, pipeline)
 	if err != nil {
 		return page, err
 	}
 	defer func() { _ = rows.Close(ctx) }()
-	var docs []productDocument
+	var docs []productListRow
 	if err := rows.All(ctx, &docs); err != nil {
 		return page, err
 	}
@@ -174,7 +189,7 @@ func (s *PublicStore) ListProducts(ctx context.Context, cursor string, limit int
 		page.NextCursor = encodeCursor(pageCursor{Route: "products", Title: last.Title, ID: last.ID.Hex()})
 	}
 	for _, doc := range docs {
-		page.Items = append(page.Items, publicProduct(doc))
+		page.Items = append(page.Items, publicProduct(doc.ProductRecord, doc.Offer.Image))
 	}
 	return page, nil
 }
@@ -188,6 +203,7 @@ func (s *PublicStore) readRows(ctx context.Context, pipeline mongo.Pipeline) ([]
 		{Key: "packaging", Value: 1},
 		{Key: "offer._id", Value: 1},
 		{Key: "offer.normalized_url", Value: 1},
+		{Key: "offer.image", Value: 1},
 		{Key: "source.store_name", Value: 1},
 		{Key: "observation._id", Value: 1},
 		{Key: "observation.collected_at", Value: 1},

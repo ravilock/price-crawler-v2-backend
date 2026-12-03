@@ -19,6 +19,7 @@ func parseRoboCoreOffer(body string) (controlledObservation, error) {
 	}
 	fields := map[string]string{}
 	var signals []string
+	var imageURL, title string
 	identity := collectedIdentity{}
 	var content func(*html.Node) string
 	content = func(n *html.Node) string {
@@ -62,14 +63,22 @@ func parseRoboCoreOffer(body string) (controlledObservation, error) {
 			}
 		}
 		if n.Type == html.ElementNode && n.Data == "meta" {
-			key, value := "", ""
+			key, property, value := "", "", ""
 			for _, a := range n.Attr {
-				if a.Key == "itemprop" {
+				switch a.Key {
+				case "itemprop":
 					key = a.Val
-				}
-				if a.Key == "content" {
+				case "property":
+					property = a.Val
+				case "content":
 					value = a.Val
 				}
+			}
+			if value != "" && imageURL == "" && (property == "og:image" || key == "image") {
+				imageURL = value
+			}
+			if value != "" && title == "" && (key == "name" || property == "og:title") {
+				title = value
 			}
 			switch key {
 			case "availability":
@@ -89,11 +98,29 @@ func parseRoboCoreOffer(body string) (controlledObservation, error) {
 				}
 			}
 		}
+		if n.Type == html.ElementNode && n.Data == "title" && title == "" {
+			title = content(n)
+		}
+		if n.Type == html.ElementNode && n.Data == "img" && imageURL == "" {
+			source, itemprop := "", ""
+			for _, a := range n.Attr {
+				switch a.Key {
+				case "src":
+					source = a.Val
+				case "itemprop":
+					itemprop = a.Val
+				}
+			}
+			if source != "" && itemprop == "image" {
+				imageURL = source
+			}
+		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			walk(c)
 		}
 	}
 	walk(doc)
+	identity.Title = strings.TrimSpace(title)
 	if identity.Brand == "\x00conflict" || identity.Model == "\x00conflict" {
 		return controlledObservation{}, invalid
 	}
@@ -105,7 +132,7 @@ func parseRoboCoreOffer(body string) (controlledObservation, error) {
 			identity.GTIN = fields[k]
 		}
 	}
-	result := controlledObservation{Identity: identity, StockSignals: signals, Availability: stockFromSignals(signals)}
+	result := controlledObservation{Identity: identity, StockSignals: signals, Availability: stockFromSignals(signals), ImageURL: imageURL}
 	if result.Availability != "available" && (fields["priceCurrency"] == "" || fields["price"] == "" || !roboPix.MatchString(body)) {
 		return result, nil
 	}

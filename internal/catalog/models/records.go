@@ -39,6 +39,15 @@ type LinkRecord struct {
 	UnitCount         int32         `bson:"unit_count,omitempty"`
 }
 
+// OfferImage is the product image collected from the approved offer page and
+// stored inline as base64 on the offer.
+type OfferImage struct {
+	SourceURL   string    `bson:"source_url" json:"sourceUrl"`
+	ContentType string    `bson:"content_type" json:"contentType"`
+	DataBase64  string    `bson:"data_base64" json:"dataBase64"`
+	FetchedAt   time.Time `bson:"fetched_at" json:"fetchedAt"`
+}
+
 type OfferRecord struct {
 	ID                  bson.ObjectID `bson:"_id"`
 	SourceID            string        `bson:"source_id"`
@@ -47,6 +56,7 @@ type OfferRecord struct {
 	Paused              bool          `bson:"paused"`
 	ConsecutiveFailures int32         `bson:"failed_cycles"`
 	NextDue             time.Time     `bson:"next_due_at"`
+	Image               *OfferImage   `bson:"image"`
 	Link                *LinkRecord   `bson:"link"`
 }
 

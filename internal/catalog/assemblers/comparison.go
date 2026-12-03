@@ -7,7 +7,8 @@ import (
 
 func Product(row models.ComparisonRow) catalog.Product {
 	return catalog.Product{ID: row.ProductID, Title: row.Title, Brand: row.Brand, Model: row.Model,
-		Variant: catalog.Variant{Description: row.Variant}, Packaging: catalog.Packaging{Description: row.Packaging, UnitCount: row.UnitCount}}
+		Variant: catalog.Variant{Description: row.Variant}, Packaging: catalog.Packaging{Description: row.Packaging, UnitCount: row.UnitCount},
+		Image: ProductImage(row.OfferImage)}
 }
 
 func Offer(row models.ComparisonRow, freshness string, eligible bool) catalog.OfferSummary {
