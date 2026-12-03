@@ -30,3 +30,14 @@ func RegisterRuleEndpoints(server *echo.Echo, verify identity.VerifyAccessToken,
 	server.GET("/api/v1/monitorings/:id/rules/:ruleId", handler.Detail, authenticate, authorize)
 	server.DELETE("/api/v1/monitorings/:id/rules/:ruleId", handler.Delete, authenticate, authorize)
 }
+
+// RegisterNotificationEndpoints adds the personal notification routes.
+func RegisterNotificationEndpoints(server *echo.Echo, verify identity.VerifyAccessToken, profiles identity.ProfileStore, handler *handlers.NotificationHandler, logger *slog.Logger) {
+	authenticate := identity.AuthenticateToken(verify)
+	authorize := identity.AuthorizeProfile(profiles, logger, "entrepreneur")
+
+	server.GET("/api/v1/notifications", handler.List, authenticate, authorize)
+	server.GET("/api/v1/notifications/:notificationId", handler.Detail, authenticate, authorize)
+	server.PATCH("/api/v1/notifications/:notificationId/read", handler.MarkRead, authenticate, authorize)
+	server.POST("/api/v1/notifications/read", handler.MarkManyRead, authenticate, authorize)
+}

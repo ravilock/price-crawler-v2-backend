@@ -167,6 +167,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	ruleService := services.NewRuleService(monitoringStore, services.NewEvaluator(services.SystemClock{}), services.NewDeliveryChannel(monitoringStore))
 	ruleHandler := handlers.NewRuleHandler(ruleService, logger)
 	httpapi.RegisterRuleEndpoints(router, verifier.Verify, profiles, ruleHandler, logger)
+	notificationService := services.NewNotificationService(monitoringStore)
+	notificationHandler := handlers.NewNotificationHandler(notificationService, logger)
+	httpapi.RegisterNotificationEndpoints(router, verifier.Verify, profiles, notificationHandler, logger)
 	server := &http.Server{
 		Addr: ":8080", Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,

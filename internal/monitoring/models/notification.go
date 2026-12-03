@@ -33,6 +33,21 @@ type Notification struct {
 	CreatedAt          time.Time          `bson:"created_at"`
 }
 
+// NotificationFilter is one notification list request. Cursor is the opaque
+// value returned as NextCursor by the previous page.
+type NotificationFilter struct {
+	UnreadOnly bool
+	Cursor     string
+	Limit      int
+}
+
+// NotificationPage is one page of owner notifications ordered by event time
+// then notification ID, both descending. NextCursor is nil on the last page.
+type NotificationPage struct {
+	Items      []Notification
+	NextCursor *string
+}
+
 type PublicationEventStatus string
 
 const (
