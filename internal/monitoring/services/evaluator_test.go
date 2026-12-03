@@ -59,6 +59,37 @@ func TestTargetRuleReArmsAndUsesSortedCreationCause(t *testing.T) {
 	require.Equal(t, lower, droppedResult.Notification.CauseOfferID)
 }
 
+func TestPublicationCauseKeepsTriggerOutsideBestOffers(t *testing.T) {
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	best, trigger := bson.NewObjectID(), bson.NewObjectID()
+	rule := testRule(models.RuleTypeTargetPrice)
+	target := int64(100)
+	rule.TargetPriceCents = &target
+	point := models.EventPoint{EffectiveAt: at, CollectedAt: at, ObservationID: "event", OfferID: trigger}
+	set := models.BuildPriceSet([]models.PriceOption{{OfferID: best, ObservationID: "best", CollectedAt: at, PriceCents: 80}})
+	result := NewEvaluator(nil).Evaluate(rule, point, set, point.ObservationID, trigger)
+	require.NotNil(t, result.Notification)
+	require.Equal(t, trigger, result.Notification.CauseOfferID)
+	require.Equal(t, []bson.ObjectID{best}, result.Notification.TiedOfferIDs)
+}
+
+func TestPublicationCauseUsesTriggerAmongTiedOffers(t *testing.T) {
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	first, trigger := bson.NewObjectID(), bson.NewObjectID()
+	rule := testRule(models.RuleTypeTargetPrice)
+	target := int64(100)
+	rule.TargetPriceCents = &target
+	point := models.EventPoint{EffectiveAt: at, CollectedAt: at, ObservationID: "event", OfferID: trigger}
+	set := models.BuildPriceSet([]models.PriceOption{
+		{OfferID: first, ObservationID: "first", CollectedAt: at, PriceCents: 80},
+		{OfferID: trigger, ObservationID: "event", CollectedAt: at, PriceCents: 80},
+	})
+	result := NewEvaluator(nil).Evaluate(rule, point, set, point.ObservationID, trigger)
+	require.NotNil(t, result.Notification)
+	require.Equal(t, trigger, result.Notification.CauseOfferID)
+	require.ElementsMatch(t, []bson.ObjectID{first, trigger}, result.Notification.TiedOfferIDs)
+}
+
 func TestAnyDropContinuityBoundary(t *testing.T) {
 	base := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	reference := int64(10000)

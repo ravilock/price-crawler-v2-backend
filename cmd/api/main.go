@@ -142,6 +142,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	discoveryService := catalogservices.NewDiscoveryService(publicStore, jobsStore, sourceStore, catalogrepositories.NewDomainAdmission(database), capacity)
 	discoveryHandler := cataloghandlers.NewDiscovery(discoveryService)
 	dispatcher := catalogservices.NewJobDispatcher(jobsStore, nil)
+	var alertPublisher services.PublicationPublisher
 	if brokerURL, ok := rabbitURL(); ok {
 		transport, err := catalogservices.DialJobTransport(brokerURL)
 		if err != nil {
@@ -149,8 +150,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		} else {
 			defer func() { _ = transport.Close() }()
 			dispatcher = catalogservices.NewJobDispatcher(jobsStore, transport)
+			alertPublisher = transport
 		}
 	}
+	alertRecorder := services.NewPublicationEventRecorder(database, alertPublisher)
+	reviewService.SetPublicationEventRecorder(alertRecorder)
+	collectionService.SetPublicationEventRecorder(alertRecorder)
 	jobService := catalogservices.NewJobService(jobsStore, publicStore, capacity, dispatcher)
 	jobHandler := cataloghandlers.NewJobs(jobService)
 	reviewHandler := cataloghandlers.NewReviews(reviewService)

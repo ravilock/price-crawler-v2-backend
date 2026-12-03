@@ -213,6 +213,9 @@ func (s *CollectionService) finishSavedRun(ctx context.Context, job models.Colle
 		if err != nil {
 			return catalog.CollectionJobView{}, false, err
 		}
+		if err := s.recordPublication(ctx, decision); err != nil {
+			return catalog.CollectionJobView{}, false, err
+		}
 		result.outcome, result.reason = decision.Decision, decision.Reason
 	}
 	if err := s.recordOfferRun(ctx, claimed, offerID, token, result); err != nil {
@@ -463,6 +466,9 @@ func (s *CollectionService) runOffer(ctx context.Context, job models.CollectionJ
 	}
 	decision, err := decidePublication(ctx, s.publications, requestID, offerID, s.now())
 	if err != nil {
+		return offerRunResult{reason: "source_unreachable", retryAt: nextRetryAt(received, job.AttemptCount, time.Time{}), budgetable: true, requestCount: requestCount}
+	}
+	if err := s.recordPublication(ctx, decision); err != nil {
 		return offerRunResult{reason: "source_unreachable", retryAt: nextRetryAt(received, job.AttemptCount, time.Time{}), budgetable: true, requestCount: requestCount}
 	}
 	return offerRunResult{outcome: decision.Decision, reason: decision.Reason, collectedAt: collected}

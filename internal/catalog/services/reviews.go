@@ -41,9 +41,14 @@ const publicationWindow = 24 * time.Hour
 // ReviewService backs the private review routes and creates reviews during
 // collection.
 type ReviewService struct {
-	reviews  reviewStore
-	products reviewProducts
-	now      func() time.Time
+	reviews           reviewStore
+	products          reviewProducts
+	publicationEvents PublicationEventRecorder
+	now               func() time.Time
+}
+
+func (s *ReviewService) SetPublicationEventRecorder(recorder PublicationEventRecorder) {
+	s.publicationEvents = recorder
 }
 
 func NewReviewService(reviews reviewStore, products reviewProducts) *ReviewService {
@@ -293,10 +298,17 @@ func (s *ReviewService) applyApproval(ctx context.Context, record models.ReviewR
 	if record.PublicationEffect == models.PublicationEffectNone {
 		return nil
 	}
-	return s.reviews.PublishObservation(ctx, models.PublicationDecision{
+	decision := models.PublicationDecision{
 		ID: record.ObservationID, OfferID: record.OfferID, CollectedAt: record.CollectedAt,
-		DecidedAt: now.UTC(), Decision: models.PublicationDecisionPublished, Reason: "approved",
-	})
+		DecidedAt: record.DecidedAt.UTC(), Decision: models.PublicationDecisionPublished, Reason: "approved",
+	}
+	if err := s.reviews.PublishObservation(ctx, decision); err != nil {
+		return err
+	}
+	if record.PublicationEffect == models.PublicationEffectCurrent && s.publicationEvents != nil {
+		return s.publicationEvents.RecordPublication(ctx, decision)
+	}
+	return nil
 }
 
 // ensureLink stores the current approved link for the offer when it is absent.

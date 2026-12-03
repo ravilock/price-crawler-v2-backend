@@ -87,10 +87,9 @@ func (d *DeliveryChannel) Deliver(ctx context.Context, rule models.Rule, point m
 		return err
 	}
 	if !committed {
-		// Rule deletion won. Remove only the uncommitted staging record.
-		_ = d.store.RemoveStagingNotification(ctx, saved.ID, rule.ID, pending.EventKey)
-		_ = d.store.ClearPendingNotification(ctx, rule.ID, pending.EventKey, saved.ID)
-		return nil
+		// A concurrent delivery may have committed before rule deletion.
+		// Recovery reads the saved rule state before it removes anything.
+		return monitoring.ErrConflict
 	}
 
 	added, err := d.store.AddCommittedNotification(ctx, rule.MonitoringID, rule.LifecycleVersion, saved.ID)
@@ -112,7 +111,9 @@ func (d *DeliveryChannel) repairFailedCommit(ctx context.Context, rule models.Ru
 	if hasCommitProof(monitoringRecord, notificationID) {
 		return d.makeVisibleAndCleanup(ctx, rule, notificationID, eventKey)
 	}
-	_ = d.store.RemoveStagingNotification(ctx, notificationID, rule.ID, eventKey)
+	if err := d.store.RemoveStagingNotification(ctx, notificationID, rule.ID, eventKey); err != nil {
+		return err
+	}
 	now := d.clock.Now()
 	if err := d.store.RepairRuleLifecycle(ctx, rule.ID, notificationID, eventKey, monitoringRecord.Active, monitoringRecord.LifecycleVersion, monitoringRecord.PeriodStartedAt, now); err != nil {
 		return err

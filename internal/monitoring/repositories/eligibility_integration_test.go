@@ -101,6 +101,41 @@ func TestEligiblePricesExcludesHistoryOnly(t *testing.T) {
 	require.True(t, set.Empty(), "history_only approval must not create a price")
 }
 
+func TestEligiblePricesExcludesRepairedHistoryOnly(t *testing.T) {
+	t.Parallel()
+	db, _ := monitoringTestDatabases(t)
+	productID, offerID := bson.NewObjectID(), bson.NewObjectID()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	obsID := testUUID(t)
+	t.Cleanup(func() { cleanupEligibility(db, offerID) })
+	seedOffer(t, db, offerID, productID, now)
+	seedPublished(t, db, obsID, offerID, now.Add(-time.Hour), now.Add(-time.Minute), "available", 100)
+	seedReview(t, db, obsID, offerID, "approved", "history_only", now.Add(-time.Minute))
+	set, err := NewStore(db).EligiblePrices(t.Context(), productID, monitoringmodels.EventPoint{EffectiveAt: now, CollectedAt: now})
+	require.NoError(t, err)
+	require.True(t, set.Empty())
+}
+
+func TestEligiblePricesUsesPublishingApprovalTime(t *testing.T) {
+	t.Parallel()
+	db, _ := monitoringTestDatabases(t)
+	productID, offerID := bson.NewObjectID(), bson.NewObjectID()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	obsID := testUUID(t)
+	t.Cleanup(func() { cleanupEligibility(db, offerID) })
+	seedOffer(t, db, offerID, productID, now)
+	seedPublished(t, db, obsID, offerID, now.Add(-3*time.Hour), now.Add(-3*time.Hour), "available", 100)
+	seedReview(t, db, obsID, offerID, "approved", "current", now.Add(-time.Hour))
+	store := NewStore(db)
+	before := now.Add(-2 * time.Hour)
+	set, err := store.EligiblePrices(t.Context(), productID, monitoringmodels.EventPoint{EffectiveAt: before, CollectedAt: before})
+	require.NoError(t, err)
+	require.True(t, set.Empty())
+	set, err = store.EligiblePrices(t.Context(), productID, monitoringmodels.EventPoint{EffectiveAt: now, CollectedAt: now})
+	require.NoError(t, err)
+	require.Equal(t, int64(100), set.BestPriceCents)
+}
+
 // TestEligiblePricesExcludesExpiredObservation proves the strict 24-hour cutoff.
 func TestEligiblePricesExcludesExpiredObservation(t *testing.T) {
 	t.Parallel()

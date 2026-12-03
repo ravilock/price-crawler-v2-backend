@@ -142,18 +142,13 @@ func notificationDraft(eventKey string, point models.EventPoint, set models.Pric
 	}
 }
 
-// pickCauseOffer prefers the triggering offer. Creation uses the lowest tied
-// offer because the price set sorts tied IDs in ascending order.
+// pickCauseOffer uses the publication trigger or the first tied offer at creation.
 func pickCauseOffer(tied []bson.ObjectID, trigger bson.ObjectID) bson.ObjectID {
+	if !trigger.IsZero() {
+		return trigger
+	}
 	if len(tied) == 0 {
 		return bson.NilObjectID
-	}
-	if !trigger.IsZero() {
-		for _, id := range tied {
-			if id == trigger {
-				return id
-			}
-		}
 	}
 	return tied[0]
 }

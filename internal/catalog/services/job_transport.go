@@ -17,11 +17,24 @@ const (
 	JobExchange = "crawler.jobs"
 	JobQueue    = "crawler.work"
 
-	// JobRoutingDiscovery and JobRoutingOffer bind both kinds of work to one
-	// shared queue.
-	JobRoutingDiscovery = "discovery"
-	JobRoutingOffer     = "offer.collection"
+	// These routing keys bind work to one shared queue.
+	JobRoutingDiscovery        = "discovery"
+	JobRoutingOffer            = "offer.collection"
+	JobRoutingPublicationAlert = "publication.alert"
 )
+
+func jobRoutingKeys() []string {
+	return []string{JobRoutingDiscovery, JobRoutingOffer, JobRoutingPublicationAlert}
+}
+
+func validJobRoutingKey(key string) bool {
+	for _, allowed := range jobRoutingKeys() {
+		if key == allowed {
+			return true
+		}
+	}
+	return false
+}
 
 // JobRoutingKey maps one internal operation to its routing key.
 func JobRoutingKey(operation string) string {
@@ -43,8 +56,7 @@ type JobTransport struct {
 	publishMu sync.Mutex
 }
 
-// DialJobTransport connects and declares the durable exchange, queue, and
-// bindings for both routing keys.
+// DialJobTransport connects and declares the durable exchange, queue, and bindings.
 func DialJobTransport(url string) (*JobTransport, error) {
 	conn, err := amqp.Dial(url)
 	if err != nil {
@@ -65,7 +77,7 @@ func DialJobTransport(url string) (*JobTransport, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	for _, key := range []string{JobRoutingDiscovery, JobRoutingOffer} {
+	for _, key := range jobRoutingKeys() {
 		if err := channel.QueueBind(JobQueue, key, JobExchange, false, nil); err != nil {
 			_ = channel.Close()
 			_ = conn.Close()
@@ -89,7 +101,7 @@ func DialJobTransport(url string) (*JobTransport, error) {
 // calls, and the delivery tag ties the confirmation to this publish so a
 // stale confirmation from an earlier call can never mark this job as sent.
 func (t *JobTransport) Publish(ctx context.Context, routingKey, jobID string) error {
-	if routingKey != JobRoutingDiscovery && routingKey != JobRoutingOffer {
+	if !validJobRoutingKey(routingKey) {
 		return errors.New("unknown job routing key")
 	}
 	t.publishMu.Lock()

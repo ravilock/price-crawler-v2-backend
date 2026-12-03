@@ -44,6 +44,9 @@ func (s *Store) eligibleRows(ctx context.Context, productID bson.ObjectID, point
 	currentReviews := bson.M{"$elemMatch": bson.M{
 		"status": catalogmodels.ReviewStatusApproved, "publication_effect": catalogmodels.PublicationEffectCurrent,
 	}}
+	historyOnlyReviews := bson.M{"$elemMatch": bson.M{
+		"status": catalogmodels.ReviewStatusApproved, "publication_effect": catalogmodels.PublicationEffectHistoryOnly,
+	}}
 	approvedReviews := bson.M{"$filter": bson.M{
 		"input": "$reviews", "as": "review",
 		"cond": bson.M{"$and": bson.A{
@@ -52,12 +55,12 @@ func (s *Store) eligibleRows(ctx context.Context, productID bson.ObjectID, point
 		}},
 	}}
 	visibleAt := bson.M{"$cond": bson.A{
-		bson.M{"$eq": bson.A{"$publications.decision", catalogmodels.PublicationDecisionPublished}},
-		"$publications.decided_at",
+		bson.M{"$gt": bson.A{bson.M{"$size": approvedReviews}, 0}},
 		bson.M{"$let": bson.M{
 			"vars": bson.M{"review": bson.M{"$arrayElemAt": bson.A{approvedReviews, 0}}},
 			"in":   "$$review.decided_at",
 		}},
+		"$publications.decided_at",
 	}}
 	tuple := tupleAtOrBefore(point)
 	stages := mongo.Pipeline{
@@ -69,7 +72,7 @@ func (s *Store) eligibleRows(ctx context.Context, productID bson.ObjectID, point
 		bson.D{{Key: "$lookup", Value: bson.M{
 			"from": "catalog_reviews", "localField": "publications._id", "foreignField": "observation_id", "as": "reviews",
 		}}},
-		bson.D{{Key: "$match", Value: bson.M{"$or": bson.A{
+		bson.D{{Key: "$match", Value: bson.M{"reviews": bson.M{"$not": historyOnlyReviews}, "$or": bson.A{
 			bson.M{"publications.decision": catalogmodels.PublicationDecisionPublished},
 			bson.M{"reviews": currentReviews},
 		}}}},

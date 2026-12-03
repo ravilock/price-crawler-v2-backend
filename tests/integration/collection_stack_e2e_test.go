@@ -4,7 +4,9 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -74,6 +76,29 @@ func TestControlledStackEndToEndCollection(t *testing.T) {
 	token := kc.signIn(t, manager)
 
 	apiURL := requiredSetting(t, "API_URL")
+	entrepreneur := kc.provisionUser(t)
+	roles.assignOnly(t, entrepreneur, "entrepreneur")
+	ownerToken := kc.signIn(t, entrepreneur)
+	_, err = requestProfile(t.Context(), kc.client, apiURL+"/api/v1/me", ownerToken)
+	require.NoError(t, err)
+	base := apiURL + "/api/v1"
+	status, _, payload, err := monitoringRequest(t.Context(), kc.client, base, ownerToken, http.MethodPost, "/monitorings", fmt.Sprintf(`{"productId":%q}`, productID.Hex()))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, status, string(payload))
+	var monitoring monitoringResponse
+	require.NoError(t, json.Unmarshal(payload, &monitoring))
+	monitoringID, err := bson.ObjectIDFromHex(monitoring.ID)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.Collection("alert_notifications").DeleteMany(context.Background(), bson.M{"product_id": productID})
+		_, _ = db.Collection("alert_rules").DeleteMany(context.Background(), bson.M{"monitoring_id": monitoringID})
+		_, _ = db.Collection("alert_publication_events").DeleteMany(context.Background(), bson.M{"product_id": productID})
+		_, _ = db.Collection("monitorings").DeleteOne(context.Background(), bson.M{"_id": monitoringID})
+	})
+	rulesPath := "/monitorings/" + monitoring.ID + "/rules"
+	status, _, payload, err = monitoringRequest(t.Context(), kc.client, base, ownerToken, http.MethodPost, rulesPath, `{"type":"target_price","targetPriceCents":10000}`)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, status, string(payload))
 	key := "7e000000-0000-4000-8000-000000000001"
 	path := apiURL + "/api/v1/operations/catalog/offers/" + offerID.Hex() + "/jobs"
 
@@ -111,15 +136,89 @@ func TestControlledStackEndToEndCollection(t *testing.T) {
 	require.EqualValues(t, 1, countDocuments(t, db, "offer_publications", bson.M{"offer_id": offerID}))
 	require.Equal(t, 1, storeRequests(t, storeURL, "/offer/1")-before)
 
+	// A direct publication reaches the owner through the notification API.
+	readNotifications := func() []struct {
+		ObservationID string `json:"observationId"`
+	} {
+		t.Helper()
+		code, _, raw, requestErr := monitoringRequest(t.Context(), kc.client, base, ownerToken, http.MethodGet, "/notifications", "")
+		require.NoError(t, requestErr)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		var response struct {
+			Items []struct {
+				ObservationID string `json:"observationId"`
+			} `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &response))
+		return response.Items
+	}
+	require.Eventually(t, func() bool { return len(readNotifications()) == 1 }, 60*time.Second, time.Second)
+
+	// The anomaly rule requires five previous prices. The live collection
+	// supplies one, and these older records supply the other four.
+	for i := 1; i <= 4; i++ {
+		id := fmt.Sprintf("7e000000-0000-4000-8000-%012d", 100+i)
+		collected := now.Add(-time.Duration(i) * time.Hour).UTC().Truncate(time.Millisecond)
+		_, err = db.Collection("price_observations").InsertOne(t.Context(), bson.M{
+			"_id": id, "offer_id": offerID, "collected_at": collected,
+			"adapter_version": "test", "identity_evidence": bson.M{}, "stock_evidence": bson.M{},
+			"availability": "available", "price_cents": int64(10000), "payment_condition": "cash",
+		})
+		require.NoError(t, err)
+		_, err = db.Collection("offer_publications").InsertOne(t.Context(), bson.M{
+			"_id": id, "offer_id": offerID, "collected_at": collected,
+			"decided_at": collected, "decision": "published", "reason": "accepted",
+		})
+		require.NoError(t, err)
+	}
+
+	// A second rule waits for an anomaly approval below its target price.
+	status, _, payload, err = monitoringRequest(t.Context(), kc.client, base, ownerToken, http.MethodPost, rulesPath, `{"type":"target_price","targetPriceCents":5000}`)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, status, string(payload))
+	updateStorePrice(t, storeURL, "40.00")
+	t.Cleanup(func() { updateStorePrice(t, storeURL, "100.00") })
+	time.Sleep(11 * time.Second)
+	status, body = stackAPICall(t, kc, token, http.MethodPost, path, "7e000000-0000-4000-8000-000000000002", nil)
+	require.Equal(t, http.StatusAccepted, status, string(body))
+	var anomalyReview struct {
+		ID            string `bson:"_id"`
+		ObservationID string `bson:"observation_id"`
+	}
+	require.Eventually(t, func() bool {
+		return db.Collection("catalog_reviews").FindOne(t.Context(), bson.M{"offer_id": offerID, "kind": "anomaly", "status": "pending"}).Decode(&anomalyReview) == nil
+	}, 90*time.Second, time.Second)
+	require.Len(t, readNotifications(), 1)
+	status, _, payload, err = monitoringRequest(t.Context(), kc.client, base, token, http.MethodPut, "/operations/catalog/reviews/"+anomalyReview.ID+"/decision", `{"decision":"approve","reason":"confirmed"}`)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, string(payload))
+	require.Eventually(t, func() bool {
+		for _, notification := range readNotifications() {
+			if notification.ObservationID == anomalyReview.ObservationID {
+				return true
+			}
+		}
+		return false
+	}, 60*time.Second, time.Second)
+
 	// A repeated request key returns the saved outcome and sends no new work.
 	status, body = stackAPICall(t, kc, token, http.MethodPost, path, key, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	var saved catalog.CollectionJobView
 	require.NoError(t, json.Unmarshal(body, &saved))
 	require.Equal(t, pending.ID, saved.ID)
-	require.EqualValues(t, 1, countDocuments(t, db, "price_observations", bson.M{"offer_id": offerID}))
+	require.EqualValues(t, 6, countDocuments(t, db, "price_observations", bson.M{"offer_id": offerID}))
 
 	t.Logf("stack e2e collection: offer=%s domain_requests=%d duration=%s", offerID.Hex(), storeRequests(t, storeURL, "/offer/1")-before, duration.Round(time.Millisecond))
+}
+
+func updateStorePrice(t *testing.T, storeURL *url.URL, price string) {
+	t.Helper()
+	body := fmt.Sprintf(`{"path":"/offer/1","price":%q}`, price)
+	response, err := http.Post(storeURL.JoinPath("/control").String(), "application/json", strings.NewReader(body))
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	require.Equal(t, http.StatusOK, response.StatusCode)
 }
 
 // stackAPICall performs one authenticated API request and returns the status

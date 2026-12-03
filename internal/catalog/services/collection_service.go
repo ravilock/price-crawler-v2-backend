@@ -17,6 +17,11 @@ import (
 
 type collectionAttempt = models.CollectionAttempt
 
+// PublicationEventRecorder saves a durable event for a published observation.
+type PublicationEventRecorder interface {
+	RecordPublication(context.Context, models.PublicationDecision) error
+}
+
 type collectionRepository interface {
 	Publication(context.Context, string, bson.ObjectID) (publicationDecision, error)
 	Observation(context.Context, string, bson.ObjectID) (publicationObservation, error)
@@ -32,19 +37,31 @@ type collectionRepository interface {
 	SaveObservation(context.Context, string, bson.ObjectID, time.Time, sourceDocument, controlledObservation) error
 }
 type CollectionService struct {
-	repository   collectionRepository
-	publications publicationRepository
-	gate         *sourceGate
-	domains      domainClaimRepository
-	jobs         jobRepository
-	lifecycle    offerLifecycle
-	reviews      reviewRecorder
-	mu           sync.Mutex
-	activityMu   sync.Mutex
-	recovering   map[string]bool
-	now          func() time.Time
-	client       func(sourceDocument, string) (*http.Client, string, error)
-	logOutput    io.Writer
+	repository        collectionRepository
+	publications      publicationRepository
+	gate              *sourceGate
+	domains           domainClaimRepository
+	jobs              jobRepository
+	lifecycle         offerLifecycle
+	reviews           reviewRecorder
+	publicationEvents PublicationEventRecorder
+	mu                sync.Mutex
+	activityMu        sync.Mutex
+	recovering        map[string]bool
+	now               func() time.Time
+	client            func(sourceDocument, string) (*http.Client, string, error)
+	logOutput         io.Writer
+}
+
+func (s *CollectionService) SetPublicationEventRecorder(recorder PublicationEventRecorder) {
+	s.publicationEvents = recorder
+}
+
+func (s *CollectionService) recordPublication(ctx context.Context, decision models.PublicationDecision) error {
+	if s.publicationEvents == nil || decision.Decision != models.PublicationDecisionPublished || decision.Reason != "accepted" {
+		return nil
+	}
+	return s.publicationEvents.RecordPublication(ctx, decision)
 }
 
 func NewCollectionService(repository collectionRepository, source sourceRepository, publications publicationRepository, domains domainClaimRepository) *CollectionService {
@@ -80,6 +97,9 @@ func (s *CollectionService) savedResult(ctx context.Context, offerID bson.Object
 	}
 	decision, err := s.repository.Publication(ctx, attempt.ID, offerID)
 	if err == nil {
+		if err := s.recordPublication(ctx, decision); err != nil {
+			return CollectionResult{}, err
+		}
 		result.Status = decision.Decision
 		result.Reason = ""
 		result.RetryAt = nil
@@ -121,6 +141,9 @@ func (s *CollectionService) savedResult(ctx context.Context, offerID bson.Object
 	}
 	decision, err = decidePublication(ctx, s.publications, attempt.ID, offerID, s.now())
 	if err != nil {
+		return CollectionResult{}, err
+	}
+	if err := s.recordPublication(ctx, decision); err != nil {
 		return CollectionResult{}, err
 	}
 	result.Status = decision.Decision
@@ -465,6 +488,9 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 	}
 	decision, err := decidePublication(ctx, s.publications, requestID, offerID, s.now())
 	if err != nil {
+		return result, &CollectionError{Code: "temporarily_unavailable"}
+	}
+	if err := s.recordPublication(ctx, decision); err != nil {
 		return result, &CollectionError{Code: "temporarily_unavailable"}
 	}
 	result.Status, result.CollectedAt = decision.Decision, &collected
