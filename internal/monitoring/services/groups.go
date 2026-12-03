@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -162,9 +163,12 @@ func (s *GroupService) AddProduct(ctx context.Context, owner, groupID, productID
 		return models.GroupItemView{}, err
 	}
 	// A concurrent group deletion can stop items between the liveness check and
-	// this insert. Re-check and remove the orphan so no live item survives.
+	// this insert. Re-check and remove the orphan so no live item survives. A
+	// transient storage error keeps the item for the worker to reconcile.
 	if _, err := s.store.GetGroup(ctx, owner, groupID); err != nil {
-		_ = s.store.DeleteItem(ctx, owner, id)
+		if errors.Is(err, monitoring.ErrNotFound) {
+			_ = s.store.DeleteItem(ctx, owner, id)
+		}
 		return models.GroupItemView{}, err
 	}
 	if err := s.store.FlushItemAudits(ctx, owner, id); err != nil {

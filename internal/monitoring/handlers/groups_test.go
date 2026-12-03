@@ -100,7 +100,7 @@ func TestGroupDetailAndRename(t *testing.T) {
 
 	renamed := f.request(service, "entrepreneur", http.MethodPatch, f.detailPath(), `{"name":"Renamed"}`)
 	require.Equal(t, http.StatusOK, renamed.Code)
-	require.JSONEq(t, f.groupJSON(), renamed.Body.String())
+	require.JSONEq(t, f.detailJSON(), renamed.Body.String())
 }
 
 func TestGroupDelete(t *testing.T) {

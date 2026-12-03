@@ -83,6 +83,43 @@ func TestGroupRepositoryDuplicateItemAndDelete(t *testing.T) {
 	require.Equal(t, int64(1), countCollection(t, app, "product_identities", bson.M{"_id": productID}))
 }
 
+// TestGroupRepositoryListItemCount proves ListGroups counts live items, so the
+// list endpoint reports the contract itemCount.
+func TestGroupRepositoryListItemCount(t *testing.T) {
+	t.Parallel()
+	app, admin := monitoringTestDatabases(t)
+	repo := NewGroupRepository(app)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	owner, groupID := bson.NewObjectID(), bson.NewObjectID()
+	members := []bson.ObjectID{bson.NewObjectID(), bson.NewObjectID()}
+	t.Cleanup(func() { cleanupGroup(t, admin, owner, groupID, members) })
+
+	for _, productID := range members {
+		seedGroupProduct(t, app, productID, now)
+	}
+	require.NoError(t, repo.InsertGroup(t.Context(), models.Group{
+		ID: groupID, OwnerID: owner, Name: "Counted", CreatedAt: now, UpdatedAt: now,
+	}))
+	for _, productID := range members {
+		require.NoError(t, repo.AddItem(t.Context(), models.GroupItem{
+			ID: bson.NewObjectID(), GroupID: groupID, OwnerID: owner, ProductID: productID, CreatedAt: now,
+		}))
+	}
+
+	views, err := repo.ListGroups(t.Context(), owner)
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	require.Equal(t, 2, views[0].ItemCount, "ListGroups must count live items")
+
+	item, err := repo.FindItem(t.Context(), owner, groupID, members[0])
+	require.NoError(t, err)
+	_, err = repo.RemoveItem(t.Context(), owner, item, now)
+	require.NoError(t, err)
+	views, err = repo.ListGroups(t.Context(), owner)
+	require.NoError(t, err)
+	require.Equal(t, 1, views[0].ItemCount)
+}
+
 func seedGroupProduct(t *testing.T, db *mongo.Database, id bson.ObjectID, now time.Time) {
 	t.Helper()
 	_, err := db.Collection("product_identities").InsertOne(t.Context(), bson.M{

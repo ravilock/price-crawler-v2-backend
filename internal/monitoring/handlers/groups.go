@@ -133,11 +133,14 @@ func (h *GroupHandler) Rename(c *echo.Context) error {
 	if err := requests.BindBody(c, &request); err != nil {
 		return err
 	}
-	group, err := h.service.Rename(c.Request().Context(), owner, groupID, request.Name)
-	if err != nil {
+	if _, err := h.service.Rename(c.Request().Context(), owner, groupID, request.Name); err != nil {
 		return h.operationError("rename group", err)
 	}
-	return c.JSON(http.StatusOK, assemblers.AssembleGroupResponse(models.GroupView{Group: group}))
+	view, err := h.service.Get(c.Request().Context(), owner, groupID)
+	if err != nil {
+		return h.operationError("read group", err)
+	}
+	return c.JSON(http.StatusOK, assemblers.AssembleGroupDetailResponse(view))
 }
 
 // @Summary Delete an interest group

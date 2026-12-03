@@ -179,6 +179,22 @@ func TestGroupAddProductRemovesOrphanWhenGroupDeleted(t *testing.T) {
 	require.Equal(t, 0, store.flushItemCalls, "an orphan add must not record an audit")
 }
 
+func TestGroupAddProductKeepsItemOnTransientError(t *testing.T) {
+	owner, groupID, productID := bson.NewObjectID(), bson.NewObjectID(), bson.NewObjectID()
+	store := &groupServiceTestStore{
+		getResults: []groupGetResult{
+			{group: models.Group{ID: groupID}},
+			{err: monitoring.ErrUnavailable},
+		},
+	}
+	service := NewGroupService(store)
+
+	_, err := service.AddProduct(t.Context(), owner, groupID, productID)
+
+	require.ErrorIs(t, err, monitoring.ErrUnavailable)
+	require.False(t, store.deleteItemCalled, "a transient error must not discard the item")
+}
+
 func TestGroupDeleteFlushesItemAudits(t *testing.T) {
 	owner, id := bson.NewObjectID(), bson.NewObjectID()
 	store := &groupServiceTestStore{deleted: models.Group{ID: id}}

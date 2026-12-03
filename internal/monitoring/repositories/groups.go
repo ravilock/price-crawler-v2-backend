@@ -56,10 +56,12 @@ func (r *GroupRepository) ListGroups(ctx context.Context, owner bson.ObjectID) (
 			"from": "interest_group_items",
 			"let":  bson.M{"gid": "$_id"},
 			"pipeline": mongo.Pipeline{
-				bson.D{{Key: "$match", Value: bson.M{"$expr": bson.M{"$and": bson.A{
-					bson.M{"$eq": bson.A{"$group_id", "$$gid"}},
-					bson.M{"$eq": bson.A{"$deleted_at", nil}},
-				}}}}},
+				// Query semantics: {deleted_at: nil} matches a missing field or a
+				// null value. An aggregation $eq to null misses a missing field.
+				bson.D{{Key: "$match", Value: bson.M{
+					"$expr":      bson.M{"$eq": bson.A{"$group_id", "$$gid"}},
+					"deleted_at": nil,
+				}}},
 				bson.D{{Key: "$count", Value: "total"}},
 			},
 			"as": "live_items",
