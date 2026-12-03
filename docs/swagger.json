@@ -501,7 +501,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/responses.Group"
+                            "$ref": "#/definitions/responses.GroupDetail"
                         }
                     },
                     "400": {

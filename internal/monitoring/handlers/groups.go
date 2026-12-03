@@ -117,7 +117,7 @@ func (h *GroupHandler) Detail(c *echo.Context) error {
 // @Header 401 {string} WWW-Authenticate "Bearer"
 // @Param groupId path string true "Group ID"
 // @Param body body requests.RenameGroup true "Group name"
-// @Success 200 {object} responses.Group
+// @Success 200 {object} responses.GroupDetail
 // @Failure 400,401,403,404,500,503 {object} map[string]string
 // @Router /api/v1/interest-groups/{groupId} [patch]
 func (h *GroupHandler) Rename(c *echo.Context) error {
