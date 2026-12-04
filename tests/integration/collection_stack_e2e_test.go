@@ -138,7 +138,9 @@ func TestControlledStackEndToEndCollection(t *testing.T) {
 
 	// A direct publication reaches the owner through the notification API.
 	readNotifications := func() []struct {
-		ObservationID string `json:"observationId"`
+		ID            string     `json:"id"`
+		ObservationID string     `json:"observationId"`
+		ReadAt        *time.Time `json:"readAt"`
 	} {
 		t.Helper()
 		code, _, raw, requestErr := monitoringRequest(t.Context(), kc.client, base, ownerToken, http.MethodGet, "/notifications", "")
@@ -146,13 +148,35 @@ func TestControlledStackEndToEndCollection(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, string(raw))
 		var response struct {
 			Items []struct {
-				ObservationID string `json:"observationId"`
+				ID            string     `json:"id"`
+				ObservationID string     `json:"observationId"`
+				ReadAt        *time.Time `json:"readAt"`
 			} `json:"items"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &response))
 		return response.Items
 	}
 	require.Eventually(t, func() bool { return len(readNotifications()) == 1 }, 60*time.Second, time.Second)
+
+	// A read must survive an API restart. Stop the API after the owner marks the
+	// direct-publication notification as read, then read it again.
+	directNotifications := readNotifications()
+	require.Len(t, directNotifications, 1)
+	notificationPath := "/notifications/" + directNotifications[0].ID
+	status, _, payload, err = monitoringRequest(t.Context(), kc.client, base, ownerToken, http.MethodPatch, notificationPath+"/read", "")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, string(payload))
+	require.NoError(t, exec.CommandContext(t.Context(), "docker", "restart", apiContainer(t)).Run(), "restart the API container")
+	require.Eventually(t, func() bool {
+		code, _, raw, requestErr := monitoringRequest(t.Context(), kc.client, base, ownerToken, http.MethodGet, notificationPath, "")
+		if requestErr != nil || code != http.StatusOK {
+			return false
+		}
+		var saved struct {
+			ReadAt *time.Time `json:"readAt"`
+		}
+		return json.Unmarshal(raw, &saved) == nil && saved.ReadAt != nil
+	}, 90*time.Second, time.Second)
 
 	// The anomaly rule requires five previous prices. The live collection
 	// supplies one, and these older records supply the other four.
@@ -270,6 +294,20 @@ func jobDispatchState(t *testing.T, db *mongo.Database, jobID string) string {
 	}
 	require.NoError(t, db.Collection("catalog_jobs").FindOne(t.Context(), bson.M{"_id": jobID}).Decode(&job))
 	return job.DispatchState
+}
+
+// apiContainer returns the running API container ID of this stack.
+func apiContainer(t *testing.T) string {
+	t.Helper()
+	project := os.Getenv("COMPOSE_PROJECT_NAME")
+	require.NotEmpty(t, project, "COMPOSE_PROJECT_NAME is required for the stack test")
+	output, err := exec.CommandContext(t.Context(), "docker", "ps", "-q",
+		"--filter", "label=com.docker.compose.project="+project,
+		"--filter", "label=com.docker.compose.service=api").Output()
+	require.NoError(t, err, "list the API container")
+	ids := strings.Fields(string(output))
+	require.Len(t, ids, 1, "expected one running API container")
+	return ids[0]
 }
 
 // workerContainers returns the running worker container IDs of this stack.

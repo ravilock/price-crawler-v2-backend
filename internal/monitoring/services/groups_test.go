@@ -33,7 +33,7 @@ func TestGroupCreateRejectsInvalidNames(t *testing.T) {
 	for i := 0; i < 101; i++ {
 		long += "x"
 	}
-	for name, value := range map[string]string{"empty": "", "blank": "   ", "long": long} {
+	for name, value := range map[string]string{"empty": "", "blank": "   ", "long": long, "line break": "build\nlist", "carriage return": "build\rlist"} {
 		t.Run(name, func(t *testing.T) {
 			store := &groupServiceTestStore{}
 			service := NewGroupService(store)
@@ -176,7 +176,7 @@ func TestGroupAddProductRemovesOrphanWhenGroupDeleted(t *testing.T) {
 
 	require.ErrorIs(t, err, monitoring.ErrNotFound)
 	require.True(t, store.deleteItemCalled, "an orphan item must be removed")
-	require.Equal(t, 0, store.flushItemCalls, "an orphan add must not record an audit")
+	require.Equal(t, 1, store.flushItemCalls, "the orphan add audit is preserved before removal")
 }
 
 func TestGroupAddProductKeepsItemOnTransientError(t *testing.T) {

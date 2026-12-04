@@ -44,7 +44,7 @@ func TestRecoverPendingVisibleWithoutCommitID(t *testing.T) {
 	id := bson.NewObjectID()
 	store := &recoveryDeliveryStore{saved: models.Notification{ID: id, Status: models.NotificationStatusVisible}}
 	rule := models.Rule{ID: bson.NewObjectID(), MonitoringID: bson.NewObjectID(), PendingNotification: &models.PendingNotification{NotificationID: id, EventKey: "event", OccurredAt: time.Now()}}
-	require.NoError(t, recoverPendingNotification(t.Context(), store, rule, time.Now()))
+	require.NoError(t, NewDeliveryChannel(store).RecoverPending(t.Context(), rule, time.Now()))
 	require.False(t, store.visible)
 	require.True(t, store.removed)
 	require.True(t, store.cleared)
@@ -54,7 +54,7 @@ func TestRecoverPendingCommittedAfterDeactivation(t *testing.T) {
 	id := bson.NewObjectID()
 	store := &recoveryDeliveryStore{monitoring: models.Record{Active: false, CommittedNotificationIDs: []bson.ObjectID{id}}}
 	rule := models.Rule{ID: bson.NewObjectID(), MonitoringID: bson.NewObjectID(), PendingNotification: &models.PendingNotification{NotificationID: id, EventKey: "event", OccurredAt: time.Now()}}
-	require.NoError(t, recoverPendingNotification(t.Context(), store, rule, time.Now()))
+	require.NoError(t, NewDeliveryChannel(store).RecoverPending(t.Context(), rule, time.Now()))
 	require.True(t, store.visible)
 	require.True(t, store.removed)
 	require.True(t, store.cleared)
@@ -65,7 +65,7 @@ func TestRecoverDeletedRuleAfterRuleCommit(t *testing.T) {
 	now := time.Now()
 	store := &recoveryDeliveryStore{monitoring: models.Record{Active: true}}
 	rule := models.Rule{ID: bson.NewObjectID(), MonitoringID: bson.NewObjectID(), DeletedAt: &now, PendingNotification: &models.PendingNotification{NotificationID: id, EventKey: "event", RuleCommitted: true, OccurredAt: now}}
-	require.NoError(t, recoverPendingNotification(t.Context(), store, rule, now))
+	require.NoError(t, NewDeliveryChannel(store).RecoverPending(t.Context(), rule, now))
 	require.True(t, store.visible)
 	require.False(t, store.stagingRemoved)
 }

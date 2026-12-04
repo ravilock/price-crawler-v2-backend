@@ -260,7 +260,7 @@ func recoveryDatabases(t *testing.T) (*mongo.Database, *mongo.Database) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
 		db := client.Database("price_crawler_monitoring_test")
-		_, err = db.Collection("monitoring_audit").Indexes().CreateOne(t.Context(), mongo.IndexModel{Keys: bson.D{{Key: "event_key", Value: 1}}, Options: options.Index().SetUnique(true)})
+		_, err = db.Collection("monitoring_audit").Indexes().CreateOne(t.Context(), mongo.IndexModel{Keys: bson.D{{Key: "event_key", Value: 1}}, Options: options.Index().SetName("uq_monitoring_audit_event_key").SetUnique(true)})
 		require.NoError(t, err)
 		return db, db
 	}
@@ -277,4 +277,302 @@ func recoveryDatabases(t *testing.T) (*mongo.Database, *mongo.Database) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Disconnect(context.Background()) })
 	return app.Database("price_crawler"), admin.Database("price_crawler")
+}
+
+// TestGroupAuditRecovery proves the worker flushes interrupted group and item
+// audits before it removes the tombstones, and stays idempotent on a retry.
+func TestGroupAuditRecovery(t *testing.T) {
+	db, admin := recoveryDatabases(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	owner := bson.NewObjectID()
+	deletedGroupID, liveGroupID := bson.NewObjectID(), bson.NewObjectID()
+	itemID := bson.NewObjectID()
+	t.Cleanup(func() {
+		_, _ = admin.Collection("interest_groups").DeleteMany(context.Background(), bson.M{"owner_id": owner})
+		_, _ = admin.Collection("interest_group_items").DeleteMany(context.Background(), bson.M{"owner_id": owner})
+		_, _ = admin.Collection("monitoring_audit").DeleteMany(context.Background(), bson.M{"actor_id": owner})
+	})
+	deletedGroup := models.Group{ID: deletedGroupID, OwnerID: owner, Name: "deleted", DeletedAt: &now, CreatedAt: now, UpdatedAt: now, PendingAudits: []models.PendingAudit{
+		{EventKey: "group_create:" + deletedGroupID.Hex(), Action: models.AuditActionGroupCreate, ActorID: owner, EntityID: deletedGroupID, EntityType: models.AuditEntityInterestGroup, Time: now},
+		{EventKey: "group_delete:" + deletedGroupID.Hex(), Action: models.AuditActionGroupDelete, ActorID: owner, EntityID: deletedGroupID, EntityType: models.AuditEntityInterestGroup, Time: now},
+	}}
+	liveGroup := models.Group{ID: liveGroupID, OwnerID: owner, Name: "renamed", CreatedAt: now, UpdatedAt: now, PendingAudits: []models.PendingAudit{
+		{EventKey: "group_rename:" + liveGroupID.Hex(), Action: models.AuditActionGroupRename, ActorID: owner, EntityID: liveGroupID, EntityType: models.AuditEntityInterestGroup, Time: now},
+	}}
+	item := models.GroupItem{ID: itemID, GroupID: deletedGroupID, OwnerID: owner, ProductID: bson.NewObjectID(), CreatedAt: now, PendingAudits: []models.PendingAudit{
+		{EventKey: "group_item_add:" + itemID.Hex(), Action: models.AuditActionGroupItemAdd, ActorID: owner, EntityID: itemID, EntityType: models.AuditEntityInterestGroupItem, Time: now},
+	}}
+	for _, doc := range []any{deletedGroup, liveGroup} {
+		_, err := admin.Collection("interest_groups").InsertOne(ctx, doc)
+		require.NoError(t, err)
+	}
+	_, err := admin.Collection("interest_group_items").InsertOne(ctx, item)
+	require.NoError(t, err)
+
+	reconciler := NewAlertReconciler(db)
+	require.NoError(t, reconciler.Reconcile(ctx))
+	require.NoError(t, reconciler.Reconcile(ctx))
+
+	count, err := admin.Collection("interest_groups").CountDocuments(ctx, bson.M{"_id": deletedGroupID})
+	require.NoError(t, err)
+	require.Zero(t, count, "a deleted group leaves no tombstone after audit recovery")
+	count, err = admin.Collection("interest_group_items").CountDocuments(ctx, bson.M{"_id": itemID})
+	require.NoError(t, err)
+	require.Zero(t, count, "a deleted item leaves no tombstone after audit recovery")
+	var live models.Group
+	require.NoError(t, admin.Collection("interest_groups").FindOne(ctx, bson.M{"_id": liveGroupID}).Decode(&live))
+	require.Empty(t, live.PendingAudits)
+
+	for _, entry := range append(deletedGroup.PendingAudits, append(liveGroup.PendingAudits, item.PendingAudits...)...) {
+		count, err = admin.Collection("monitoring_audit").CountDocuments(ctx, bson.M{"event_key": entry.EventKey})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count, "one audit entry per recovered change")
+	}
+}
+
+// TestWorkerSynchronizesReactivationBeforeEvaluation proves the worker brings a
+// stale rule to the active monitoring lifecycle before it completes an event.
+func TestWorkerSynchronizesReactivationBeforeEvaluation(t *testing.T) {
+	db, admin := recoveryDatabases(t)
+	ctx := t.Context()
+	f := newRecoveryFixture(t, db, admin)
+	f.monitoring.Active = true
+	f.monitoring.LifecycleVersion = 2
+	f.monitoring.PeriodStartedAt = &f.now
+	f.rule.LifecycleVersion = 1
+	f.rule.MonitoringActive = false
+	f.rule.Armed = false
+	f.rule.InitialEvalPending = false
+	_, err := admin.Collection("monitorings").InsertOne(ctx, f.monitoring)
+	require.NoError(t, err)
+	_, err = admin.Collection("alert_rules").InsertOne(ctx, f.rule)
+	require.NoError(t, err)
+	offerID, observationID := bson.NewObjectID(), pipelineUUID(t)
+	t.Cleanup(func() {
+		_, _ = admin.Collection("catalog_offers").DeleteOne(context.Background(), bson.M{"_id": offerID})
+		_, _ = admin.Collection("price_observations").DeleteOne(context.Background(), bson.M{"_id": observationID})
+		_, _ = admin.Collection("offer_publications").DeleteOne(context.Background(), bson.M{"_id": observationID})
+		_, _ = admin.Collection("alert_publication_events").DeleteOne(context.Background(), bson.M{"_id": observationID})
+	})
+	insertRecoveryOffer(t, admin, offerID, f.rule.ProductID, f.rule.OwnerID, f.now)
+	published := f.now.Add(time.Minute)
+	insertRecoveryObservation(t, admin, observationID, offerID, published.Add(-time.Minute), 80)
+	insertRecoveryPublication(t, admin, observationID, offerID, published.Add(-time.Minute), published, "published", "")
+	event := models.PublicationEvent{ID: observationID, OfferID: offerID, ProductID: f.rule.ProductID, CollectedAt: published.Add(-time.Minute), VisibleAt: published, EffectiveAt: published}
+	require.NoError(t, repositories.NewPublicationEventRepository(db).Upsert(ctx, event, f.now))
+	worker := NewAlertWorker(db, NewAlertReconciler(db))
+	require.NoError(t, worker.HandlePublication(ctx, observationID))
+	count, err := admin.Collection("alert_notifications").CountDocuments(ctx, bson.M{"rule_id": f.rule.ID, "status": models.NotificationStatusVisible})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count, "a publication during reactivation must evaluate the synchronized rule")
+}
+
+// TestWorkerSkipsObservationExpiredAtEffectiveTime proves a direct publication
+// and an approval that arrive after the 24-hour window start no evaluation.
+func TestWorkerSkipsObservationExpiredAtEffectiveTime(t *testing.T) {
+	for _, kind := range []string{"direct publication", "current approval"} {
+		t.Run(kind, func(t *testing.T) {
+			db, admin := recoveryDatabases(t)
+			ctx := t.Context()
+			f := newRecoveryFixture(t, db, admin)
+			f.monitoring.PeriodStartedAt = &f.now
+			f.rule.PeriodStartedAt = f.now
+			_, err := admin.Collection("monitorings").InsertOne(ctx, f.monitoring)
+			require.NoError(t, err)
+			_, err = admin.Collection("alert_rules").InsertOne(ctx, f.rule)
+			require.NoError(t, err)
+			offerID, observationID := bson.NewObjectID(), pipelineUUID(t)
+			t.Cleanup(func() {
+				_, _ = admin.Collection("catalog_offers").DeleteOne(context.Background(), bson.M{"_id": offerID})
+				_, _ = admin.Collection("price_observations").DeleteOne(context.Background(), bson.M{"_id": observationID})
+				_, _ = admin.Collection("offer_publications").DeleteOne(context.Background(), bson.M{"_id": observationID})
+				_, _ = admin.Collection("catalog_reviews").DeleteMany(context.Background(), bson.M{"observation_id": observationID})
+				_, _ = admin.Collection("alert_publication_events").DeleteOne(context.Background(), bson.M{"_id": observationID})
+			})
+			insertRecoveryOffer(t, admin, offerID, f.rule.ProductID, f.rule.OwnerID, f.now)
+			collected := f.now.Add(-25 * time.Hour)
+			insertRecoveryObservation(t, admin, observationID, offerID, collected, 80)
+			decision, effect := "published", ""
+			if kind == "current approval" {
+				decision, effect = "held", "current"
+			}
+			insertRecoveryPublication(t, admin, observationID, offerID, collected, f.now, decision, effect)
+			event := models.PublicationEvent{ID: observationID, OfferID: offerID, ProductID: f.rule.ProductID, CollectedAt: collected, VisibleAt: f.now, EffectiveAt: f.now}
+			require.NoError(t, repositories.NewPublicationEventRepository(db).Upsert(ctx, event, f.now))
+			worker := NewAlertWorker(db, NewAlertReconciler(db))
+			require.NoError(t, worker.HandlePublication(ctx, observationID))
+			count, err := admin.Collection("alert_notifications").CountDocuments(ctx, bson.M{"rule_id": f.rule.ID})
+			require.NoError(t, err)
+			require.Zero(t, count, "an observation expired at its effective time must not notify")
+			var completed models.PublicationEvent
+			require.NoError(t, admin.Collection("alert_publication_events").FindOne(ctx, bson.M{"_id": observationID}).Decode(&completed))
+			require.Equal(t, models.PublicationEventStatusCompleted, completed.Status)
+		})
+	}
+}
+
+func insertRecoveryOffer(t *testing.T, db *mongo.Database, offerID, productID, owner bson.ObjectID, now time.Time) {
+	t.Helper()
+	_, err := db.Collection("catalog_offers").InsertOne(t.Context(), bson.M{"_id": offerID, "source_id": "recovery-test", "normalized_url": "https://example.test/" + offerID.Hex(), "active": true, "created_at": now, "updated_at": now, "link": bson.M{"product_id": productID, "evidence_method": "brand_model", "evidence_reference": "recovery", "actor_id": owner, "verified_at": now, "brand": "Test", "model": offerID.Hex()}})
+	require.NoError(t, err)
+}
+
+func insertRecoveryObservation(t *testing.T, db *mongo.Database, observationID string, offerID bson.ObjectID, collected time.Time, price int64) {
+	t.Helper()
+	_, err := db.Collection("price_observations").InsertOne(t.Context(), bson.M{"_id": observationID, "offer_id": offerID, "collected_at": collected, "adapter_version": "test", "identity_evidence": bson.M{}, "stock_evidence": bson.M{}, "availability": "available", "price_cents": price, "payment_condition": "cash"})
+	require.NoError(t, err)
+}
+
+func insertRecoveryPublication(t *testing.T, db *mongo.Database, observationID string, offerID bson.ObjectID, collected, decided time.Time, decision, effect string) {
+	t.Helper()
+	_, err := db.Collection("offer_publications").InsertOne(t.Context(), bson.M{"_id": observationID, "offer_id": offerID, "collected_at": collected, "decided_at": decided, "decision": decision, "reason": "recovery"})
+	require.NoError(t, err)
+	if effect != "" {
+		_, err = db.Collection("catalog_reviews").InsertOne(t.Context(), bson.M{"_id": pipelineUUID(t), "kind": "anomaly", "offer_id": offerID, "observation_id": observationID, "status": "approved", "publication_effect": effect, "reason": "recovery", "actor": "recovery", "created_at": collected, "collected_at": collected, "decided_at": decided})
+		require.NoError(t, err)
+	}
+}
+
+// TestMonitoringRetainedSprint5Recovery uses the upgraded application role on a
+// Sprint 5-shaped database. Both scan orders must create one canonical event and
+// one notification without changing the insert-only publication record.
+func TestMonitoringRetainedSprint5Recovery(t *testing.T) {
+	for _, publicationExists := range []bool{false, true} {
+		name := "approval repair first"
+		if publicationExists {
+			name = "publication scan first"
+		}
+		t.Run(name, func(t *testing.T) {
+			db, admin := recoveryDatabases(t)
+			ctx := t.Context()
+			now := time.Now().UTC().Truncate(time.Millisecond)
+			owner, product := bson.NewObjectID(), bson.NewObjectID()
+			monitoringID, ruleID := bson.NewObjectID(), bson.NewObjectID()
+			offerID, observationID := bson.NewObjectID(), pipelineUUID(t)
+			target := int64(100)
+			t.Cleanup(func() {
+				bg := context.Background()
+				_, _ = admin.Collection("catalog_offers").DeleteOne(bg, bson.M{"_id": offerID})
+				_, _ = admin.Collection("price_observations").DeleteOne(bg, bson.M{"_id": observationID})
+				_, _ = admin.Collection("offer_publications").DeleteOne(bg, bson.M{"_id": observationID})
+				_, _ = admin.Collection("catalog_reviews").DeleteMany(bg, bson.M{"observation_id": observationID})
+				_, _ = admin.Collection("alert_publication_events").DeleteOne(bg, bson.M{"_id": observationID})
+				_, _ = admin.Collection("alert_notifications").DeleteMany(bg, bson.M{"rule_id": ruleID})
+				_, _ = admin.Collection("alert_rules").DeleteOne(bg, bson.M{"_id": ruleID})
+				_, _ = admin.Collection("monitorings").DeleteOne(bg, bson.M{"_id": monitoringID})
+			})
+			// Sprint 5 stored no lifecycle fields. The additive Sprint 6 upgrade
+			// must keep this record readable after the role upgrade.
+			_, err := db.Collection("monitorings").InsertOne(ctx, bson.M{
+				"_id": monitoringID, "owner_id": owner, "product_id": product,
+				"active": true, "created_at": now, "updated_at": now,
+			})
+			require.NoError(t, err)
+			collected, decided := now.Add(-time.Hour), now.Add(-30*time.Minute)
+			floor := collected.Add(-time.Hour)
+			_, err = db.Collection("alert_rules").InsertOne(ctx, models.Rule{
+				ID: ruleID, MonitoringID: monitoringID, OwnerID: owner, ProductID: product,
+				Type: models.RuleTypeTargetPrice, TargetPriceCents: &target, Armed: true,
+				MonitoringActive: true, PeriodStartedAt: floor, CreatedAt: floor, UpdatedAt: now,
+			})
+			require.NoError(t, err)
+			insertRecoveryOffer(t, db, offerID, product, owner, now)
+			insertRecoveryObservation(t, db, observationID, offerID, collected, 80)
+			_, err = db.Collection("catalog_reviews").InsertOne(ctx, bson.M{
+				"_id": pipelineUUID(t), "kind": "anomaly", "offer_id": offerID,
+				"observation_id": observationID, "status": "approved", "publication_effect": "current",
+				"reason": "retained sprint 5", "actor": "retained", "created_at": collected,
+				"collected_at": collected, "decided_at": decided,
+			})
+			require.NoError(t, err)
+			if publicationExists {
+				_, err = db.Collection("offer_publications").InsertOne(ctx, bson.M{
+					"_id": observationID, "offer_id": offerID, "collected_at": collected,
+					"decided_at": decided, "decision": "published", "reason": "approved",
+				})
+				require.NoError(t, err)
+			}
+			recorder := recoveryEventRecorder{events: repositories.NewPublicationEventRepository(db), productID: product}
+			reconciler := NewAlertReconciler(db, recorder)
+			require.NoError(t, reconciler.ReconcileProduct(ctx, product))
+			require.NoError(t, reconciler.ReconcileProduct(ctx, product))
+			count, err := db.Collection("offer_publications").CountDocuments(ctx, bson.M{"_id": observationID})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, count, "offer_publications stays insert-only")
+			var event models.PublicationEvent
+			require.NoError(t, db.Collection("alert_publication_events").FindOne(ctx, bson.M{"_id": observationID}).Decode(&event))
+			require.Equal(t, decided, event.VisibleAt)
+			worker := NewAlertWorker(db, reconciler)
+			require.NoError(t, worker.HandlePublication(ctx, observationID))
+			require.NoError(t, worker.HandlePublication(ctx, observationID))
+			count, err = db.Collection("alert_notifications").CountDocuments(ctx, bson.M{"rule_id": ruleID, "event_key": observationID, "status": models.NotificationStatusVisible})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, count)
+		})
+	}
+}
+
+// TestOrphanedGroupItemRecovery proves the worker saves the pending audit of a
+// live item whose group is gone, then removes the item.
+func TestOrphanedGroupItemRecovery(t *testing.T) {
+	db, admin := recoveryDatabases(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	owner, missingGroupID, itemID := bson.NewObjectID(), bson.NewObjectID(), bson.NewObjectID()
+	t.Cleanup(func() {
+		_, _ = admin.Collection("interest_group_items").DeleteMany(context.Background(), bson.M{"owner_id": owner})
+		_, _ = admin.Collection("monitoring_audit").DeleteMany(context.Background(), bson.M{"actor_id": owner})
+	})
+	item := models.GroupItem{ID: itemID, GroupID: missingGroupID, OwnerID: owner, ProductID: bson.NewObjectID(), CreatedAt: now, PendingAudits: []models.PendingAudit{
+		{EventKey: "group_item_add:" + itemID.Hex(), Action: models.AuditActionGroupItemAdd, ActorID: owner, EntityID: itemID, EntityType: models.AuditEntityInterestGroupItem, Time: now},
+	}}
+	_, err := admin.Collection("interest_group_items").InsertOne(ctx, item)
+	require.NoError(t, err)
+
+	reconciler := NewAlertReconciler(db)
+	require.NoError(t, reconciler.Reconcile(ctx))
+	require.NoError(t, reconciler.Reconcile(ctx))
+
+	count, err := admin.Collection("interest_group_items").CountDocuments(ctx, bson.M{"_id": itemID})
+	require.NoError(t, err)
+	require.Zero(t, count, "an item without a live group leaves no live record")
+	count, err = admin.Collection("monitoring_audit").CountDocuments(ctx, bson.M{"event_key": item.PendingAudits[0].EventKey})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count, "the item add audit is preserved")
+}
+
+// TestStagingNotificationWithoutPendingRule proves the worker removes a staging
+// record whose rule lost its pending entry, and keeps a committed one visible.
+func TestStagingNotificationWithoutPendingRule(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		name := "staging record without a pending entry is removed"
+		if committed {
+			name = "committed staging record becomes visible"
+		}
+		t.Run(name, func(t *testing.T) {
+			db, admin := recoveryDatabases(t)
+			f := newRecoveryFixture(t, db, admin)
+			if committed {
+				f.monitoring.CommittedNotificationIDs = []bson.ObjectID{f.notification.ID}
+			}
+			f.insert(t)
+			reconciler := NewAlertReconciler(db)
+			require.NoError(t, reconciler.Reconcile(t.Context()))
+			require.NoError(t, reconciler.Reconcile(t.Context()))
+			count, err := db.Collection("alert_notifications").CountDocuments(t.Context(), bson.M{"_id": f.notification.ID})
+			require.NoError(t, err)
+			if !committed {
+				require.Zero(t, count, "an uncommitted orphan staging record is removed")
+				return
+			}
+			require.EqualValues(t, 1, count)
+			var saved models.Notification
+			require.NoError(t, db.Collection("alert_notifications").FindOne(t.Context(), bson.M{"_id": f.notification.ID}).Decode(&saved))
+			require.Equal(t, models.NotificationStatusVisible, saved.Status)
+			var record models.Record
+			require.NoError(t, db.Collection("monitorings").FindOne(t.Context(), bson.M{"_id": f.monitoring.ID}).Decode(&record))
+			require.Empty(t, record.CommittedNotificationIDs, "the commit ID is removed after visibility")
+		})
+	}
 }

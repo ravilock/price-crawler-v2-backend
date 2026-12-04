@@ -167,18 +167,24 @@ func (r *GroupRepository) RemoveGroupTombstone(ctx context.Context, owner, id bs
 	return nil
 }
 
-// RemoveGroupItemTombstones removes the deleted items of one group.
+// RemoveGroupItemTombstones removes the deleted items of one group. An item
+// with a pending audit stays, so recovery can still save its audit entry.
 func (r *GroupRepository) RemoveGroupItemTombstones(ctx context.Context, owner, groupID bson.ObjectID) error {
-	_, err := r.items.DeleteMany(ctx, bson.M{"group_id": groupID, "owner_id": owner, "deleted_at": bson.M{"$ne": nil}})
+	filter := bson.M{"group_id": groupID, "owner_id": owner, "deleted_at": bson.M{"$ne": nil}}
+	addNoPendingAudits(filter)
+	_, err := r.items.DeleteMany(ctx, filter)
 	if err != nil {
 		return monitoring.ErrUnavailable
 	}
 	return nil
 }
 
-// RemoveItemTombstone removes one deleted item after its audit flush.
+// RemoveItemTombstone removes one deleted item after its audit flush. An item
+// with a pending audit stays, so recovery can still save its audit entry.
 func (r *GroupRepository) RemoveItemTombstone(ctx context.Context, owner, itemID bson.ObjectID) error {
-	_, err := r.items.DeleteOne(ctx, bson.M{"_id": itemID, "owner_id": owner, "deleted_at": bson.M{"$ne": nil}})
+	filter := bson.M{"_id": itemID, "owner_id": owner, "deleted_at": bson.M{"$ne": nil}}
+	addNoPendingAudits(filter)
+	_, err := r.items.DeleteOne(ctx, filter)
 	if err != nil {
 		return monitoring.ErrUnavailable
 	}
@@ -314,13 +320,49 @@ func (r *GroupRepository) FlushGroupItemAudits(ctx context.Context, owner, group
 	return nil
 }
 
-// DeleteItem removes one item regardless of its tombstone state.
+// ListOrphanedItems returns every live item whose group is missing or deleted.
+// Recovery removes these items after it saves their pending audits, so a
+// concurrent group deletion cannot leave a live item without a live group.
+func (r *GroupRepository) ListOrphanedItems(ctx context.Context) ([]models.GroupItem, error) {
+	cursor, err := r.items.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{Key: "$match", Value: bson.M{"deleted_at": nil}}},
+		bson.D{{Key: "$lookup", Value: bson.M{
+			"from": "interest_groups", "localField": "group_id", "foreignField": "_id", "as": "group",
+		}}},
+		bson.D{{Key: "$match", Value: bson.M{"$or": bson.A{
+			bson.M{"group": bson.A{}},
+			bson.M{"group.deleted_at": bson.M{"$ne": nil}},
+		}}}},
+	})
+	if err != nil {
+		return nil, monitoring.ErrUnavailable
+	}
+	var items []models.GroupItem
+	if err := cursor.All(ctx, &items); err != nil {
+		return nil, monitoring.ErrUnavailable
+	}
+	return items, nil
+}
+
+// DeleteItem removes one orphan item after its audit flush. An item with a
+// pending audit stays, so recovery can still save its audit entry.
 func (r *GroupRepository) DeleteItem(ctx context.Context, owner, itemID bson.ObjectID) error {
-	_, err := r.items.DeleteOne(ctx, bson.M{"_id": itemID, "owner_id": owner})
+	filter := bson.M{"_id": itemID, "owner_id": owner}
+	addNoPendingAudits(filter)
+	_, err := r.items.DeleteOne(ctx, filter)
 	if err != nil {
 		return monitoring.ErrUnavailable
 	}
 	return nil
+}
+
+// addNoPendingAudits adds a condition that keeps a record with an unflushed
+// audit entry. A deletion never removes such a record, so no audit is lost.
+func addNoPendingAudits(filter bson.M) {
+	filter["$or"] = bson.A{
+		bson.M{"pending_audits": bson.M{"$exists": false}},
+		bson.M{"pending_audits": bson.A{}},
+	}
 }
 
 func (r *GroupRepository) flushAudits(ctx context.Context, collection *mongo.Collection, owner, id bson.ObjectID, pending []models.PendingAudit) error {

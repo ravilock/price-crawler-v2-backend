@@ -45,6 +45,47 @@ func TestGroupRepositoryConsecutiveAuditsRecover(t *testing.T) {
 	require.ElementsMatch(t, []string{"First", "Second"}, renameAuditBefores(t, app, groupID))
 }
 
+// TestItemRemovalKeepsPendingAudit proves a tombstone removal and an orphan
+// cleanup never drop an unflushed audit entry. The item stays until the audit
+// flush succeeds, then the same removal deletes it. This closes the audit-loss
+// race in T070 (FR-013).
+func TestItemRemovalKeepsPendingAudit(t *testing.T) {
+	t.Parallel()
+	app, admin := monitoringTestDatabases(t)
+	repo := NewGroupRepository(app)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	owner, groupID, itemID := bson.NewObjectID(), bson.NewObjectID(), bson.NewObjectID()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = admin.Collection("interest_group_items").DeleteMany(ctx, bson.M{"owner_id": owner})
+		_, _ = admin.Collection("interest_groups").DeleteMany(ctx, bson.M{"owner_id": owner})
+		_, _ = admin.Collection("monitoring_audit").DeleteMany(ctx, bson.M{"actor_id": owner})
+	})
+	_, err := app.Collection("interest_group_items").InsertOne(t.Context(), models.GroupItem{
+		ID: itemID, GroupID: groupID, OwnerID: owner, ProductID: bson.NewObjectID(),
+		DeletedAt: &now, CreatedAt: now,
+		PendingAudits: []models.PendingAudit{{
+			EventKey: "group_item_add:" + itemID.Hex(), Action: models.AuditActionGroupItemAdd,
+			ActorID: owner, EntityID: itemID, EntityType: models.AuditEntityInterestGroupItem, Time: now,
+		}},
+	})
+	require.NoError(t, err)
+
+	// A pending audit protects the item from both removal paths.
+	require.NoError(t, repo.RemoveItemTombstone(t.Context(), owner, itemID))
+	require.EqualValues(t, 1, countCollection(t, app, "interest_group_items", bson.M{"_id": itemID}))
+	require.NoError(t, repo.DeleteItem(t.Context(), owner, itemID))
+	require.EqualValues(t, 1, countCollection(t, app, "interest_group_items", bson.M{"_id": itemID}))
+	require.NoError(t, repo.RemoveGroupItemTombstones(t.Context(), owner, groupID))
+	require.EqualValues(t, 1, countCollection(t, app, "interest_group_items", bson.M{"_id": itemID}))
+
+	// After the flush, the item holds no pending audit and the removal succeeds.
+	require.NoError(t, repo.FlushItemAudits(t.Context(), owner, itemID))
+	require.NoError(t, repo.RemoveItemTombstone(t.Context(), owner, itemID))
+	require.Zero(t, countCollection(t, app, "interest_group_items", bson.M{"_id": itemID}))
+	require.EqualValues(t, 1, countAudit(t, app, models.AuditActionGroupItemAdd, itemID))
+}
+
 // TestGroupRepositoryDuplicateItemAndDelete proves the partial unique index
 // rejects a duplicate live product, and deletion removes the group and item
 // while the catalog product stays.

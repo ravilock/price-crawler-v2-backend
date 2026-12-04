@@ -21,6 +21,13 @@ func (SystemClock) Now() time.Time {
 
 const anyDropCooldown = 6 * time.Hour
 
+// EventObservationExpired reports whether the triggering observation already
+// passed the strict 24-hour window at its effective time. Such an observation
+// must not start an evaluation (FR-004).
+func EventObservationExpired(point models.EventPoint) bool {
+	return !point.EffectiveAt.Before(point.CollectedAt.Add(24 * time.Hour))
+}
+
 // Evaluator applies one ordered event to one rule without persistence.
 type Evaluator struct {
 	clock Clock

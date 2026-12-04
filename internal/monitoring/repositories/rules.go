@@ -18,6 +18,30 @@ func RuleDeleteAuditEventKey(ruleID bson.ObjectID) string {
 	return "rule_delete:" + ruleID.Hex()
 }
 
+// activeLifecycleReset returns the shared reactivation reset. Every path that
+// starts a new evaluation period uses these fields so the rule state stays
+// consistent.
+func activeLifecycleReset(periodStartedAt, now time.Time) bson.M {
+	return bson.M{
+		"monitoring_active":     true,
+		"period_started_at":     bson.M{"$max": bson.A{"$created_at", periodStartedAt}},
+		"initial_eval_pending":  bson.M{"$gt": bson.A{"$created_at", periodStartedAt}},
+		"armed":                 true,
+		"reference_price_cents": nil, "reference_at": nil, "eligible_until": nil,
+		"last_notified_at": nil, "last_effective_at": nil, "last_collected_at": nil,
+		"last_event_id": "", "updated_at": now,
+	}
+}
+
+// periodStart returns the explicit monitoring period or the current time when
+// the monitoring has no saved period.
+func periodStart(periodStartedAt *time.Time, now time.Time) time.Time {
+	if periodStartedAt == nil {
+		return now
+	}
+	return periodStartedAt.UTC()
+}
+
 // SyncRulesDeactivated blocks new commits for every live rule. It updates only
 // older rule versions, so a delayed request cannot overwrite a newer lifecycle.
 func (s *Store) SyncRulesDeactivated(ctx context.Context, monitoringID bson.ObjectID, lifecycleVersion int64, now time.Time) error {
@@ -37,14 +61,8 @@ func (s *Store) SyncRulesDeactivated(ctx context.Context, monitoringID bson.Obje
 // period never starts before a rule's own created_at, so a worker cannot
 // evaluate an event from before the rule existed (FR-020).
 func (s *Store) ResetRulesReactivated(ctx context.Context, monitoringID bson.ObjectID, lifecycleVersion int64, periodStartedAt, now time.Time) error {
-	update := bson.M{
-		"monitoring_active": true, "lifecycle_version": lifecycleVersion,
-		"period_started_at":    bson.M{"$max": bson.A{"$created_at", periodStartedAt}},
-		"initial_eval_pending": bson.M{"$gt": bson.A{"$created_at", periodStartedAt}}, "armed": true,
-		"reference_price_cents": nil, "reference_at": nil, "eligible_until": nil, "last_notified_at": nil,
-		"last_effective_at": nil, "last_collected_at": nil, "last_event_id": "",
-		"updated_at": now,
-	}
+	update := activeLifecycleReset(periodStartedAt, now)
+	update["lifecycle_version"] = lifecycleVersion
 	_, err := s.rules.UpdateMany(ctx, bson.M{
 		"monitoring_id": monitoringID, "deleted_at": nil, "lifecycle_version": bson.M{"$lt": lifecycleVersion},
 	}, mongo.Pipeline{bson.D{{Key: "$set", Value: update}}})
@@ -188,20 +206,8 @@ func (s *Store) FlushRulePendingAudits(ctx context.Context, ruleID bson.ObjectID
 func (s *Store) SyncRuleLifecycle(ctx context.Context, ruleID bson.ObjectID, active bool, version int64, periodStartedAt *time.Time, now time.Time) error {
 	update := bson.M{"monitoring_active": active, "lifecycle_version": version, "updated_at": now}
 	if active {
-		period := now
-		if periodStartedAt != nil {
-			period = periodStartedAt.UTC()
-		}
-		update["period_started_at"] = bson.M{"$max": bson.A{"$created_at", period}}
-		update["initial_eval_pending"] = bson.M{"$gt": bson.A{"$created_at", period}}
-		update["armed"] = true
-		update["reference_price_cents"] = nil
-		update["reference_at"] = nil
-		update["eligible_until"] = nil
-		update["last_notified_at"] = nil
-		update["last_effective_at"] = nil
-		update["last_collected_at"] = nil
-		update["last_event_id"] = ""
+		update = activeLifecycleReset(periodStart(periodStartedAt, now), now)
+		update["lifecycle_version"] = version
 	}
 	_, err := s.rules.UpdateOne(ctx,
 		bson.M{"_id": ruleID, "deleted_at": nil, "lifecycle_version": bson.M{"$lt": version}},
@@ -343,20 +349,8 @@ func (s *Store) RemoveStagingNotification(ctx context.Context, notificationID, r
 func (s *Store) RepairRuleLifecycle(ctx context.Context, ruleID, notificationID bson.ObjectID, eventKey string, active bool, lifecycleVersion int64, periodStartedAt *time.Time, now time.Time) error {
 	update := bson.M{"monitoring_active": active, "lifecycle_version": lifecycleVersion, "updated_at": now}
 	if active {
-		period := now
-		if periodStartedAt != nil {
-			period = periodStartedAt.UTC()
-		}
-		update["period_started_at"] = bson.M{"$max": bson.A{"$created_at", period}}
-		update["initial_eval_pending"] = bson.M{"$gt": bson.A{"$created_at", period}}
-		update["armed"] = true
-		update["reference_price_cents"] = nil
-		update["reference_at"] = nil
-		update["eligible_until"] = nil
-		update["last_notified_at"] = nil
-		update["last_effective_at"] = nil
-		update["last_collected_at"] = nil
-		update["last_event_id"] = ""
+		update = activeLifecycleReset(periodStart(periodStartedAt, now), now)
+		update["lifecycle_version"] = lifecycleVersion
 	}
 	// Align lifecycle state only when the stored version is older. Keep a
 	// lifecycle update that already reached this version.

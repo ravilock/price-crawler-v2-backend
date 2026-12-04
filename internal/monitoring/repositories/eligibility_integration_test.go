@@ -156,6 +156,47 @@ func TestEligiblePricesExcludesExpiredObservation(t *testing.T) {
 	require.True(t, set.Empty(), "an observation older than 24h must not be eligible")
 }
 
+// TestEligiblePricesCreationSeesApprovalWithoutPublication proves a rule
+// created before the reconciler repairs a publication row still sees a current
+// approval. A creation point has an empty observation ID.
+func TestEligiblePricesCreationSeesApprovalWithoutPublication(t *testing.T) {
+	t.Parallel()
+	db, _ := monitoringTestDatabases(t)
+	productID, offerID := bson.NewObjectID(), bson.NewObjectID()
+	created := time.Now().UTC().Truncate(time.Millisecond)
+	obsID := testUUID(t)
+	t.Cleanup(func() { cleanupEligibility(db, offerID) })
+	seedOffer(t, db, offerID, productID, created)
+	// No offer_publications row: the reconciler has not repaired it yet.
+	seedReview(t, db, obsID, offerID, "approved", "current", created.Add(-time.Hour))
+	seedObservation(t, db, obsID, offerID, created.Add(-time.Hour), "available", 100)
+
+	set, err := NewStore(db).EligiblePrices(t.Context(), productID,
+		monitoringmodels.EventPoint{EffectiveAt: created, CollectedAt: created})
+	require.NoError(t, err)
+	require.Equal(t, int64(100), set.BestPriceCents)
+	require.Equal(t, offerID, set.TiedOfferIDs[0])
+}
+
+// TestEligiblePricesExcludesHistoryOnlyWithoutPublication proves a history-only
+// approval without a publication row never enters the eligible set.
+func TestEligiblePricesExcludesHistoryOnlyWithoutPublication(t *testing.T) {
+	t.Parallel()
+	db, _ := monitoringTestDatabases(t)
+	productID, offerID := bson.NewObjectID(), bson.NewObjectID()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	obsID := testUUID(t)
+	t.Cleanup(func() { cleanupEligibility(db, offerID) })
+	seedOffer(t, db, offerID, productID, now)
+	seedReview(t, db, obsID, offerID, "approved", "history_only", now.Add(-time.Hour))
+	seedObservation(t, db, obsID, offerID, now.Add(-time.Hour), "available", 100)
+
+	set, err := NewStore(db).EligiblePrices(t.Context(), productID,
+		monitoringmodels.EventPoint{EffectiveAt: now, CollectedAt: now, ObservationID: "event"})
+	require.NoError(t, err)
+	require.True(t, set.Empty())
+}
+
 // seedOffer writes one linked catalog offer that satisfies the strict schema.
 func seedOffer(t *testing.T, db *mongo.Database, offerID, productID bson.ObjectID, now time.Time) {
 	t.Helper()
@@ -200,6 +241,19 @@ func seedReview(t *testing.T, db *mongo.Database, obsID string, offerID bson.Obj
 	require.NoError(t, err)
 }
 
+// seedIdentityReview writes one approved identity review. The strict schema
+// requires the product and evidence fields for an approved identity record.
+func seedIdentityReview(t *testing.T, db *mongo.Database, obsID string, offerID, productID bson.ObjectID, effect string, decidedAt time.Time) {
+	t.Helper()
+	_, err := db.Collection("catalog_reviews").InsertOne(t.Context(), bson.M{
+		"_id": testUUID(t), "kind": "identity", "offer_id": offerID, "observation_id": obsID,
+		"product_id": productID, "status": "approved", "publication_effect": effect,
+		"reason": "eligibility-test", "actor": "eligibility-test", "created_at": decidedAt,
+		"decided_at": decidedAt, "evidence_method": "brand_model", "evidence_reference": "eligibility-test",
+	})
+	require.NoError(t, err)
+}
+
 func seedObservation(t *testing.T, db *mongo.Database, obsID string, offerID bson.ObjectID, collectedAt time.Time, availability string, price int64) {
 	t.Helper()
 	_, err := db.Collection("price_observations").InsertOne(t.Context(), bson.M{
@@ -236,4 +290,24 @@ func testUUID(t *testing.T) string {
 		out = append(out, digits[byteValue>>4], digits[byteValue&0x0f])
 	}
 	return string(out)
+}
+
+// TestEligiblePricesPrefersCurrentApprovalAfterHistoryOnly proves a current
+// publishing approval stays eligible when a history-only approval also exists.
+// The unique observation index allows one review per kind, so the history-only
+// record is an identity review and the current record is an anomaly review.
+func TestEligiblePricesPrefersCurrentApprovalAfterHistoryOnly(t *testing.T) {
+	t.Parallel()
+	db, _ := monitoringTestDatabases(t)
+	productID, offerID := bson.NewObjectID(), bson.NewObjectID()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	obsID := testUUID(t)
+	t.Cleanup(func() { cleanupEligibility(db, offerID) })
+	seedOffer(t, db, offerID, productID, now)
+	seedPublished(t, db, obsID, offerID, now.Add(-2*time.Hour), now.Add(-2*time.Hour), "available", 100)
+	seedIdentityReview(t, db, obsID, offerID, productID, "history_only", now.Add(-2*time.Hour))
+	seedReview(t, db, obsID, offerID, "approved", "current", now.Add(-time.Hour))
+	set, err := NewStore(db).EligiblePrices(t.Context(), productID, monitoringmodels.EventPoint{EffectiveAt: now, CollectedAt: now})
+	require.NoError(t, err)
+	require.Equal(t, int64(100), set.BestPriceCents)
 }

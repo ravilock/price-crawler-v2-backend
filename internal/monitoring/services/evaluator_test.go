@@ -356,3 +356,20 @@ func (s *ruleServiceTestStore) RemoveStagingNotification(context.Context, bson.O
 func (s *ruleServiceTestStore) RepairRuleLifecycle(context.Context, bson.ObjectID, bson.ObjectID, string, bool, int64, *time.Time, time.Time) error {
 	return nil
 }
+
+func TestEventObservationExpiredUsesStrictEffectiveTime(t *testing.T) {
+	collected := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		point   models.EventPoint
+		expired bool
+	}{
+		{"valid under 24h", models.EventPoint{CollectedAt: collected, EffectiveAt: collected.Add(23*time.Hour + 59*time.Minute + 59*time.Second)}, false},
+		{"expired at exactly 24h", models.EventPoint{CollectedAt: collected, EffectiveAt: collected.Add(24 * time.Hour)}, true},
+		{"expired after 24h", models.EventPoint{CollectedAt: collected, EffectiveAt: collected.Add(24*time.Hour + time.Second)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.expired, EventObservationExpired(tc.point))
+		})
+	}
+}

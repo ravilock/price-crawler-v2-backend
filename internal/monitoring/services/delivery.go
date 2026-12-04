@@ -71,28 +71,54 @@ func (d *DeliveryChannel) Deliver(ctx context.Context, rule models.Rule, point m
 	if err != nil {
 		return err
 	}
+	return d.finishStaged(ctx, rule, saved, pending)
+}
+
+// RecoverPending finishes one saved pending notification. Deliver and recovery
+// use finishStaged, so a staging record, a rule commit, and a monitoring commit
+// follow the same path after an interruption or a concurrent retry.
+func (d *DeliveryChannel) RecoverPending(ctx context.Context, rule models.Rule, now time.Time) error {
+	pending := rule.PendingNotification
+	if pending == nil {
+		return nil
+	}
+	draft := notificationDraftFromPending(pending)
+	saved, err := d.store.UpsertNotification(ctx, notificationRecord(pending.NotificationID, rule, draft, now))
+	if err != nil {
+		return err
+	}
+	return d.finishStaged(ctx, rule, saved, *pending)
+}
+
+func (d *DeliveryChannel) finishStaged(ctx context.Context, rule models.Rule, saved models.Notification, pending models.PendingNotification) error {
 	if saved.Status == models.NotificationStatusVisible {
 		return d.cleanupVisible(ctx, rule, saved.ID, pending.EventKey)
 	}
 	monitoringRecord, err := d.store.MonitoringByID(ctx, rule.MonitoringID)
+	if errors.Is(err, monitoring.ErrNotFound) || (err == nil && rule.DeletedAt != nil && !pending.RuleCommitted) {
+		if err := d.store.RemoveStagingNotification(ctx, saved.ID, rule.ID, pending.EventKey); err != nil {
+			return err
+		}
+		return d.store.ClearPendingNotification(ctx, rule.ID, pending.EventKey, saved.ID)
+	}
 	if err != nil {
 		return err
 	}
 	if hasCommitProof(monitoringRecord, saved.ID) {
 		return d.makeVisibleAndCleanup(ctx, rule, saved.ID, pending.EventKey)
 	}
-
-	committed, err := d.store.MarkRuleCommitted(ctx, rule.ID, pending.EventKey)
-	if err != nil {
-		return err
+	if !pending.RuleCommitted {
+		committed, err := d.store.MarkRuleCommitted(ctx, rule.ID, pending.EventKey)
+		if err != nil {
+			return err
+		}
+		if !committed {
+			// A concurrent delivery may have committed before rule deletion.
+			// Recovery reads the saved rule state before it removes anything.
+			return monitoring.ErrConflict
+		}
 	}
-	if !committed {
-		// A concurrent delivery may have committed before rule deletion.
-		// Recovery reads the saved rule state before it removes anything.
-		return monitoring.ErrConflict
-	}
-
-	added, err := d.store.AddCommittedNotification(ctx, rule.MonitoringID, rule.LifecycleVersion, saved.ID)
+	added, err := d.store.AddCommittedNotification(ctx, rule.MonitoringID, pending.StagedLifecycleVersion, saved.ID)
 	if err != nil {
 		// Keep the staged record and the commit ID for recovery.
 		return err
@@ -149,6 +175,15 @@ func pendingNotification(id bson.ObjectID, rule models.Rule, draft *models.Notif
 		BestPriceCents: draft.BestPriceCents, TargetPriceCents: draft.TargetPriceCents,
 		PreviousPriceCents: draft.PreviousPriceCents, CauseOfferID: draft.CauseOfferID,
 		TiedOfferIDs: draft.TiedOfferIDs,
+	}
+}
+
+func notificationDraftFromPending(pending *models.PendingNotification) *models.NotificationDraft {
+	return &models.NotificationDraft{
+		EventKey: pending.EventKey, ObservationID: pending.ObservationID,
+		OccurredAt: pending.OccurredAt, BestPriceCents: pending.BestPriceCents,
+		TargetPriceCents: pending.TargetPriceCents, PreviousPriceCents: pending.PreviousPriceCents,
+		CauseOfferID: pending.CauseOfferID, TiedOfferIDs: pending.TiedOfferIDs,
 	}
 }
 

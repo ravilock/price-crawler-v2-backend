@@ -167,7 +167,11 @@ func (s *GroupService) AddProduct(ctx context.Context, owner, groupID, productID
 	// transient storage error keeps the item for the worker to reconcile.
 	if _, err := s.store.GetGroup(ctx, owner, groupID); err != nil {
 		if errors.Is(err, monitoring.ErrNotFound) {
-			_ = s.store.DeleteItem(ctx, owner, id)
+			// Keep the item add audit before the orphan removal. A failed flush
+			// leaves the item for the reconciler.
+			if flushErr := s.store.FlushItemAudits(ctx, owner, id); flushErr == nil {
+				_ = s.store.DeleteItem(ctx, owner, id)
+			}
 		}
 		return models.GroupItemView{}, err
 	}
@@ -199,7 +203,7 @@ func (s *GroupService) RemoveProduct(ctx context.Context, owner, groupID, produc
 // limit.
 func normalizeGroupName(name string) (string, error) {
 	trimmed := strings.TrimSpace(name)
-	if trimmed == "" || utf8.RuneCountInString(trimmed) > 100 {
+	if trimmed == "" || utf8.RuneCountInString(trimmed) > 100 || strings.ContainsAny(trimmed, "\r\n\u2028\u2029") {
 		return "", monitoring.ErrInvalidInput
 	}
 	return trimmed, nil

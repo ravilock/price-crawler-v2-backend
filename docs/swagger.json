@@ -3815,7 +3815,7 @@
                 "all": {
                     "type": "boolean"
                 },
-                "notificationIDs": {
+                "notificationIds": {
                     "type": "array",
                     "items": {
                         "type": "string"

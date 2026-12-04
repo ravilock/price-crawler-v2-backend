@@ -79,3 +79,52 @@ func TestFailedCommitRetainsPendingOnCleanupError(t *testing.T) {
 	require.NoError(t, channel.repairFailedCommit(t.Context(), rule, notification, "event"))
 	require.True(t, store.repaired)
 }
+
+type cleanupErrorStore struct {
+	deliveryStore
+	removeErr error
+	clearErr  error
+	removed   bool
+	cleared   bool
+}
+
+func (s *cleanupErrorStore) RemoveCommittedNotification(context.Context, bson.ObjectID, bson.ObjectID) error {
+	if s.removeErr != nil {
+		return s.removeErr
+	}
+	s.removed = true
+	return nil
+}
+
+func (s *cleanupErrorStore) ClearPendingNotification(context.Context, bson.ObjectID, string, bson.ObjectID) error {
+	if s.clearErr != nil {
+		return s.clearErr
+	}
+	s.cleared = true
+	return nil
+}
+
+func TestCleanupVisibleReturnsEachCleanupError(t *testing.T) {
+	rule := models.Rule{ID: bson.NewObjectID(), MonitoringID: bson.NewObjectID()}
+	notificationID := bson.NewObjectID()
+	removeFailure := errors.New("remove failed")
+	store := &cleanupErrorStore{removeErr: removeFailure}
+	err := NewDeliveryChannel(store).cleanupVisible(t.Context(), rule, notificationID, "event")
+	require.ErrorIs(t, err, removeFailure)
+	require.False(t, store.cleared, "a failed commit-ID removal must stop before the pending clear")
+
+	clearFailure := errors.New("clear failed")
+	store = &cleanupErrorStore{clearErr: clearFailure}
+	err = NewDeliveryChannel(store).cleanupVisible(t.Context(), rule, notificationID, "event")
+	require.ErrorIs(t, err, clearFailure)
+	require.True(t, store.removed)
+
+	store = &cleanupErrorStore{}
+	require.NoError(t, NewDeliveryChannel(store).cleanupVisible(t.Context(), rule, notificationID, "event"))
+	require.True(t, store.removed)
+	require.True(t, store.cleared)
+
+	store = &cleanupErrorStore{removeErr: monitoring.ErrNotFound}
+	require.NoError(t, NewDeliveryChannel(store).cleanupVisible(t.Context(), rule, notificationID, "event"))
+	require.True(t, store.cleared, "an absent commit ID is already clean")
+}

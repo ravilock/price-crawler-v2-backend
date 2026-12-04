@@ -65,10 +65,11 @@ func BindNotificationList(c *echo.Context) (bool, string, int, error) {
 }
 
 // MarkReadBody is one batch read request. It accepts exactly one of a true
-// "all" flag or a nonempty "notificationIds" list.
+// "all" flag or a nonempty "notificationIds" list. The json tags keep the
+// generated OpenAPI request in step with the accepted field names.
 type MarkReadBody struct {
-	All             bool
-	NotificationIDs []bson.ObjectID
+	All             bool            `json:"all"`
+	NotificationIDs []bson.ObjectID `json:"notificationIds"`
 }
 
 // UnmarshalJSON rejects unknown, repeated, trailing, and mixed fields.

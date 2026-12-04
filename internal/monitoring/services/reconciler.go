@@ -41,6 +41,12 @@ func (r *AlertReconciler) Reconcile(ctx context.Context) error {
 	if err := r.recoverRules(ctx); err != nil {
 		return err
 	}
+	if err := r.recoverStagingNotifications(ctx); err != nil {
+		return err
+	}
+	if err := r.recoverGroupAudits(ctx); err != nil {
+		return err
+	}
 	cursor, err := r.db.Collection("alert_rules").Find(ctx, bson.M{"deleted_at": nil}, options.Find().SetProjection(bson.M{"product_id": 1}))
 	if err != nil {
 		return monitoring.ErrUnavailable
@@ -130,13 +136,14 @@ func (r *AlertReconciler) recoverRules(ctx context.Context) error {
 		return monitoring.ErrUnavailable
 	}
 	defer func() { _ = cursor.Close(ctx) }()
+	delivery := NewDeliveryChannel(r.store)
 	for cursor.Next(ctx) {
 		var rule models.Rule
 		if err := cursor.Decode(&rule); err != nil {
 			return monitoring.ErrUnavailable
 		}
 		if rule.PendingNotification != nil {
-			if err := recoverPendingNotification(ctx, r.store, rule, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+			if err := delivery.RecoverPending(ctx, rule, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
 				return err
 			}
 		}
@@ -171,77 +178,150 @@ func (r *AlertReconciler) recoverRules(ctx context.Context) error {
 	return nil
 }
 
-func recoverPendingNotification(ctx context.Context, store deliveryStore, rule models.Rule, now time.Time) error {
-	pending := rule.PendingNotification
-	if pending == nil {
-		return nil
+// recoverStagingNotifications finishes or removes a staging notification whose
+// rule lost its pending entry. A saved commit ID keeps the notification visible;
+// any other staging record is removed so it cannot linger invisible.
+func (r *AlertReconciler) recoverStagingNotifications(ctx context.Context) error {
+	cursor, err := r.db.Collection("alert_notifications").Find(ctx, bson.M{"status": models.NotificationStatusStaging})
+	if err != nil {
+		return monitoring.ErrUnavailable
 	}
-	draft := &models.NotificationDraft{EventKey: pending.EventKey, ObservationID: pending.ObservationID, OccurredAt: pending.OccurredAt, BestPriceCents: pending.BestPriceCents, TargetPriceCents: pending.TargetPriceCents, PreviousPriceCents: pending.PreviousPriceCents, CauseOfferID: pending.CauseOfferID, TiedOfferIDs: pending.TiedOfferIDs}
-	saved, err := store.UpsertNotification(ctx, notificationRecord(pending.NotificationID, rule, draft, now))
+	defer func() { _ = cursor.Close(ctx) }()
+	for cursor.Next(ctx) {
+		var notification models.Notification
+		if err := cursor.Decode(&notification); err != nil {
+			return monitoring.ErrUnavailable
+		}
+		// A rule with a pending entry is handled by recoverRules. Skip it here.
+		var rule struct {
+			Pending *models.PendingNotification `bson:"pending_notification"`
+		}
+		err := r.db.Collection("alert_rules").FindOne(ctx, bson.M{"_id": notification.RuleID},
+			options.FindOne().SetProjection(bson.M{"pending_notification": 1})).Decode(&rule)
+		if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+			return monitoring.ErrUnavailable
+		}
+		if rule.Pending != nil {
+			continue
+		}
+		record, err := r.store.MonitoringByID(ctx, notification.MonitoringID)
+		if err == nil && hasCommitProof(record, notification.ID) {
+			if _, err := r.store.MakeNotificationVisible(ctx, notification.ID); err != nil {
+				return err
+			}
+			if err := r.store.RemoveCommittedNotification(ctx, notification.MonitoringID, notification.ID); err != nil && !errors.Is(err, monitoring.ErrNotFound) {
+				return err
+			}
+			continue
+		}
+		if err != nil && !errors.Is(err, monitoring.ErrNotFound) {
+			return err
+		}
+		if err := r.store.RemoveStagingNotification(ctx, notification.ID, notification.RuleID, notification.EventKey); err != nil {
+			return err
+		}
+	}
+	if cursor.Err() != nil {
+		return monitoring.ErrUnavailable
+	}
+	return nil
+}
+
+// recoverGroupAudits finishes interrupted group and item mutations. It flushes
+// each pending audit entry by unique event key before it removes a tombstone.
+func (r *AlertReconciler) recoverGroupAudits(ctx context.Context) error {
+	groups := repositories.NewGroupRepository(r.db)
+	if err := r.recoverGroupItems(ctx, groups); err != nil {
+		return err
+	}
+	cursor, err := r.db.Collection("interest_groups").Find(ctx, bson.M{"$or": bson.A{
+		bson.M{"pending_audits": bson.M{"$exists": true, "$ne": bson.A{}}},
+		bson.M{"deleted_at": bson.M{"$ne": nil}},
+	}})
+	if err != nil {
+		return monitoring.ErrUnavailable
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+	for cursor.Next(ctx) {
+		var group models.Group
+		if err := cursor.Decode(&group); err != nil {
+			return monitoring.ErrUnavailable
+		}
+		if group.DeletedAt != nil {
+			if err := groups.StopGroupItems(ctx, group.OwnerID, group.ID, *group.DeletedAt); err != nil {
+				return err
+			}
+			if err := groups.FlushGroupItemAudits(ctx, group.OwnerID, group.ID); err != nil {
+				return err
+			}
+			if err := groups.RemoveGroupItemTombstones(ctx, group.OwnerID, group.ID); err != nil {
+				return err
+			}
+		}
+		if err := groups.FlushGroupAudits(ctx, group.OwnerID, group.ID); err != nil && !errors.Is(err, monitoring.ErrNotFound) {
+			return err
+		}
+		if group.DeletedAt != nil {
+			if err := groups.RemoveGroupTombstone(ctx, group.OwnerID, group.ID); err != nil {
+				return err
+			}
+		}
+	}
+	if cursor.Err() != nil {
+		return monitoring.ErrUnavailable
+	}
+	// A product added during a group deletion can leave a live item whose group
+	// is gone. Save its audits and remove it so no live item lacks a live group.
+	return r.recoverOrphanedItems(ctx, groups)
+}
+
+// recoverOrphanedItems removes every live item whose group is missing or
+// deleted. It flushes each pending item audit before the removal.
+func (r *AlertReconciler) recoverOrphanedItems(ctx context.Context, groups *repositories.GroupRepository) error {
+	items, err := groups.ListOrphanedItems(ctx)
 	if err != nil {
 		return err
 	}
-	cleanup := func() error {
-		if err := store.RemoveCommittedNotification(ctx, rule.MonitoringID, saved.ID); err != nil && !errors.Is(err, monitoring.ErrNotFound) {
+	for _, item := range items {
+		if err := groups.FlushItemAudits(ctx, item.OwnerID, item.ID); err != nil && !errors.Is(err, monitoring.ErrNotFound) {
 			return err
 		}
-		return store.ClearPendingNotification(ctx, rule.ID, pending.EventKey, pending.NotificationID)
-	}
-	if saved.Status == models.NotificationStatusVisible {
-		return cleanup()
-	}
-	record, err := store.MonitoringByID(ctx, rule.MonitoringID)
-	if err != nil && !errors.Is(err, monitoring.ErrNotFound) {
-		return err
-	}
-	if err == nil && hasCommitProof(record, saved.ID) {
-		if _, err := store.MakeNotificationVisible(ctx, saved.ID); err != nil {
+		if err := groups.DeleteItem(ctx, item.OwnerID, item.ID); err != nil {
 			return err
 		}
-		return cleanup()
 	}
-	if errors.Is(err, monitoring.ErrNotFound) || (rule.DeletedAt != nil && !pending.RuleCommitted) {
-		if err := store.RemoveStagingNotification(ctx, saved.ID, rule.ID, pending.EventKey); err != nil {
-			return err
-		}
-		return store.ClearPendingNotification(ctx, rule.ID, pending.EventKey, pending.NotificationID)
-	}
-	if !pending.RuleCommitted {
-		committed, err := store.MarkRuleCommitted(ctx, rule.ID, pending.EventKey)
-		if err != nil {
-			return err
-		}
-		if !committed {
-			// The rule may have committed after our read and before deletion.
-			// Retry with a fresh rule rather than deleting its notification.
-			return monitoring.ErrConflict
-		}
-	}
-	added, err := store.AddCommittedNotification(ctx, rule.MonitoringID, pending.StagedLifecycleVersion, saved.ID)
+	return nil
+}
+
+func (r *AlertReconciler) recoverGroupItems(ctx context.Context, groups *repositories.GroupRepository) error {
+	cursor, err := r.db.Collection("interest_group_items").Find(ctx, bson.M{
+		"$or": bson.A{
+			bson.M{"pending_audits": bson.M{"$exists": true, "$ne": bson.A{}}},
+			bson.M{"deleted_at": bson.M{"$ne": nil}},
+		},
+	})
 	if err != nil {
-		return err
+		return monitoring.ErrUnavailable
 	}
-	if added {
-		if _, err := store.MakeNotificationVisible(ctx, saved.ID); err != nil {
+	defer func() { _ = cursor.Close(ctx) }()
+	for cursor.Next(ctx) {
+		var item models.GroupItem
+		if err := cursor.Decode(&item); err != nil {
+			return monitoring.ErrUnavailable
+		}
+		if err := groups.FlushItemAudits(ctx, item.OwnerID, item.ID); err != nil && !errors.Is(err, monitoring.ErrNotFound) {
 			return err
 		}
-		return cleanup()
-	}
-	// The lifecycle changed during recovery. Check proof again before removal.
-	record, err = store.MonitoringByID(ctx, rule.MonitoringID)
-	if err != nil {
-		return err
-	}
-	if hasCommitProof(record, saved.ID) {
-		if _, err := store.MakeNotificationVisible(ctx, saved.ID); err != nil {
-			return err
+		if item.DeletedAt != nil {
+			if err := groups.RemoveItemTombstone(ctx, item.OwnerID, item.ID); err != nil {
+				return err
+			}
 		}
-		return cleanup()
 	}
-	if err := store.RemoveStagingNotification(ctx, saved.ID, rule.ID, pending.EventKey); err != nil {
-		return err
+	if cursor.Err() != nil {
+		return monitoring.ErrUnavailable
 	}
-	return store.RepairRuleLifecycle(ctx, rule.ID, pending.NotificationID, pending.EventKey, record.Active, record.LifecycleVersion, record.PeriodStartedAt, now)
+	return nil
 }
 
 // ReconcileProduct restores saved events before the worker claims a product.
@@ -407,19 +487,29 @@ func processOrderedPublications(ctx context.Context, requestedID string, reconci
 }
 
 func (w *AlertWorker) evaluateEvent(ctx context.Context, event models.PublicationEvent) error {
+	// Bring every rule to the current monitoring lifecycle before evaluation.
+	// An event that arrives during a reactivation must not run on stale rules.
+	if err := w.reconciler.recoverMonitorings(ctx); err != nil {
+		return err
+	}
+	point := models.EventPoint{EffectiveAt: event.EffectiveAt, CollectedAt: event.CollectedAt, ObservationID: event.ID, OfferID: event.OfferID}
+	if EventObservationExpired(point) {
+		// An observation that expired at its effective time must not start an
+		// evaluation (FR-004). The event record still completes.
+		return nil
+	}
 	cursor, err := w.db.Collection("alert_rules").Find(ctx, bson.M{"product_id": event.ProductID, "deleted_at": nil})
 	if err != nil {
 		return monitoring.ErrUnavailable
 	}
 	defer func() { _ = cursor.Close(ctx) }()
-	point := models.EventPoint{EffectiveAt: event.EffectiveAt, CollectedAt: event.CollectedAt, ObservationID: event.ID, OfferID: event.OfferID}
 	for cursor.Next(ctx) {
 		var rule models.Rule
 		if err := cursor.Decode(&rule); err != nil {
 			return monitoring.ErrUnavailable
 		}
 		if rule.PendingNotification != nil {
-			if err := recoverPendingNotification(ctx, w.store, rule, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+			if err := w.delivery.RecoverPending(ctx, rule, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
 				return err
 			}
 			rule, err = w.store.GetRule(ctx, rule.OwnerID, rule.MonitoringID, rule.ID)
