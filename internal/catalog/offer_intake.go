@@ -33,6 +33,7 @@ type OperatorSource struct {
 	ID               string  `json:"id"`
 	Name             string  `json:"name"`
 	Category         string  `json:"category"`
+	Domain           string  `json:"domain,omitempty"`
 	DiscoveryMode    *string `json:"discoveryMode"`
 	ActiveOfferLimit int32   `json:"activeOfferLimit"`
 	State            string  `json:"state"`
@@ -77,6 +78,47 @@ func NormalizeOfferURL(source SourceRecord, raw string) (string, error) {
 type OfferPage struct {
 	Items      []OperatorOffer `json:"items"`
 	NextCursor *string         `json:"nextCursor"`
+}
+
+// OperatorOfferQuery is one operator offer list request. Q matches the latest
+// observation title, the linked product title, or the normalized URL.
+type OperatorOfferQuery struct {
+	Cursor    string
+	Limit     int
+	Q         string
+	Domain    string
+	Status    string
+	Freshness string
+}
+
+// OperatorProductQuery is one operator product list request.
+type OperatorProductQuery struct {
+	Cursor string
+	Limit  int
+	Q      string
+}
+
+// DashboardCounts holds the four operations counts at one evaluation time.
+type DashboardCounts struct {
+	FreshOffers       int64
+	ExpiredOffers     int64
+	FailedCollections int64
+	PendingReviews    int64
+}
+
+// OperatorCount is one dashboard count with its detail path.
+type OperatorCount struct {
+	Count      int64  `json:"count"`
+	DetailPath string `json:"detailPath"`
+}
+
+// OperatorDashboard is the operations summary. Status selects one count entry.
+type OperatorDashboard struct {
+	AsOf              string         `json:"asOf"`
+	FreshOffers       *OperatorCount `json:"freshOffers,omitempty"`
+	ExpiredOffers     *OperatorCount `json:"expiredOffers,omitempty"`
+	FailedCollections *OperatorCount `json:"failedCollections,omitempty"`
+	PendingReviews    *OperatorCount `json:"pendingReviews,omitempty"`
 }
 
 func normalizeOfferURL(source sourceDocument, raw string) (string, error) {

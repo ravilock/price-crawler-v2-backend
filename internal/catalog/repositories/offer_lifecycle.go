@@ -157,9 +157,15 @@ func (s *PublicStore) ClearOfferPause(ctx context.Context, offerID bson.ObjectID
 	if offerID.IsZero() {
 		return false, catalog.ErrInvalidInput
 	}
+	if err := flushPendingChange(ctx, s.products.Database(), catalogOfferCollection, offerID); err != nil {
+		return false, err
+	}
+	updated := now.UTC()
+	audit := newChangeAudit(ctx, models.AuditActionOfferReactivate, models.AuditEntityOffer, offerID.Hex(),
+		bson.M{"paused": true}, bson.M{"paused": false})
 	result, err := s.products.Database().Collection("catalog_offers").UpdateOne(ctx,
 		bson.M{"_id": offerID, "paused": true},
-		bson.M{"$set": bson.M{"paused": false, "failed_cycles": int32(0), "next_due_at": now.UTC(), "updated_at": now.UTC()},
+		bson.M{"$set": bson.M{"paused": false, "failed_cycles": int32(0), "next_due_at": updated, "updated_at": updated, "pending_audit": audit},
 			"$unset": bson.M{"pause_reason": ""}})
 	return err == nil && result.MatchedCount == 1, err
 }

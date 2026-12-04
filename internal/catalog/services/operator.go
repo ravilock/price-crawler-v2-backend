@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 type OperatorRepository interface {
 	InsertProduct(context.Context, catalog.ProductRecord) error
 	FindProduct(context.Context, bson.ObjectID) (catalog.ProductRecord, error)
-	ListOperatorProducts(context.Context, string, int) (catalog.OperatorProductPage, error)
+	ListOperatorProducts(context.Context, catalog.OperatorProductQuery) (catalog.OperatorProductPage, error)
 	InsertOfferLink(context.Context, bson.ObjectID, catalog.LinkRecord) (bool, error)
 	FindOfferLink(context.Context, bson.ObjectID) (*catalog.LinkRecord, error)
 	ListSources(context.Context, string, int) (catalog.SourcePage, error)
@@ -26,20 +27,67 @@ type OperatorRepository interface {
 	InsertOffer(context.Context, catalog.OfferRecord, time.Time) error
 	ActivateOffer(context.Context, bson.ObjectID, time.Time) (bool, error)
 	GetOffer(context.Context, string) (catalog.OperatorOffer, error)
-	ListOffers(context.Context, string, int) (catalog.OfferPage, error)
+	ListOffers(context.Context, catalog.OperatorOfferQuery) (catalog.OfferPage, error)
+	DashboardCounts(context.Context, string, time.Time) (catalog.DashboardCounts, error)
 }
 
 type Operator struct {
 	OperatorRepository
 	capacity *OfferCapacityService
+	now      func() time.Time
 }
 
 func NewOperator(repository OperatorRepository, capacity ...*OfferCapacityService) *Operator {
-	service := &Operator{OperatorRepository: repository}
+	service := &Operator{OperatorRepository: repository, now: func() time.Time { return time.Now().UTC() }}
 	if len(capacity) != 0 {
 		service.capacity = capacity[0]
 	}
 	return service
+}
+
+// Dashboard returns the four operations counts with their detail paths. A
+// status selects one count entry.
+func (s *Operator) Dashboard(ctx context.Context, domain, status string) (catalog.OperatorDashboard, error) {
+	status = strings.ToLower(strings.TrimSpace(status))
+	switch status {
+	case "", "current", "expired", "failed", "pending":
+	default:
+		return catalog.OperatorDashboard{}, catalog.ErrInvalidInput
+	}
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	asOf := s.now()
+	counts, err := s.DashboardCounts(ctx, domain, asOf)
+	if err != nil {
+		return catalog.OperatorDashboard{}, err
+	}
+	dashboard := catalog.OperatorDashboard{AsOf: asOf.UTC().Format(time.RFC3339)}
+	const base = "/api/v1/operations/catalog"
+	domainQuery := ""
+	if domain != "" {
+		domainQuery = "&domain=" + url.QueryEscape(domain)
+	}
+	entries := map[string]*catalog.OperatorCount{
+		"current": {Count: counts.FreshOffers, DetailPath: base + "/offers?freshness=current" + domainQuery},
+		"expired": {Count: counts.ExpiredOffers, DetailPath: base + "/offers?freshness=expired" + domainQuery},
+		"failed":  {Count: counts.FailedCollections, DetailPath: base + "/jobs?operation=product_retrieval&status=failed" + domainQuery},
+		"pending": {Count: counts.PendingReviews, DetailPath: base + "/reviews?status=pending" + domainQuery},
+	}
+	switch status {
+	case "current":
+		dashboard.FreshOffers = entries["current"]
+	case "expired":
+		dashboard.ExpiredOffers = entries["expired"]
+	case "failed":
+		dashboard.FailedCollections = entries["failed"]
+	case "pending":
+		dashboard.PendingReviews = entries["pending"]
+	default:
+		dashboard.FreshOffers = entries["current"]
+		dashboard.ExpiredOffers = entries["expired"]
+		dashboard.FailedCollections = entries["failed"]
+		dashboard.PendingReviews = entries["pending"]
+	}
+	return dashboard, nil
 }
 
 func (s *Operator) RegisterOffer(ctx context.Context, sourceID, rawURL string) (catalog.OperatorOffer, error) {

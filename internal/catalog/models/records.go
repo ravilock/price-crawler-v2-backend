@@ -24,17 +24,18 @@ type SearchKeys struct {
 }
 
 type ProductRecord struct {
-	ID               bson.ObjectID `bson:"_id"`
-	Title            string        `bson:"title_normalized"`
-	Brand            string        `bson:"brand"`
-	Model            string        `bson:"model"`
-	GTIN             string        `bson:"gtin"`
-	Variant          Variant       `bson:"variant"`
-	Packaging        Packaging     `bson:"packaging"`
-	DisplayTitle     string        `bson:"display_title,omitempty"`
-	DisplayVariant   string        `bson:"display_variant,omitempty"`
-	DisplayPackaging string        `bson:"display_packaging,omitempty"`
-	Search           SearchKeys    `bson:"search,omitempty"`
+	ID               bson.ObjectID       `bson:"_id"`
+	Title            string              `bson:"title_normalized"`
+	Brand            string              `bson:"brand"`
+	Model            string              `bson:"model"`
+	GTIN             string              `bson:"gtin"`
+	Variant          Variant             `bson:"variant"`
+	Packaging        Packaging           `bson:"packaging"`
+	DisplayTitle     string              `bson:"display_title,omitempty"`
+	DisplayVariant   string              `bson:"display_variant,omitempty"`
+	DisplayPackaging string              `bson:"display_packaging,omitempty"`
+	Search           SearchKeys          `bson:"search,omitempty"`
+	PendingAudit     *CatalogChangeAudit `bson:"pending_audit,omitempty"`
 }
 
 // DisplayTitleValue returns the user-visible title. A missing display value
@@ -88,15 +89,16 @@ type OfferImage struct {
 }
 
 type OfferRecord struct {
-	ID                  bson.ObjectID `bson:"_id"`
-	SourceID            string        `bson:"source_id"`
-	URL                 string        `bson:"normalized_url"`
-	Active              bool          `bson:"active"`
-	Paused              bool          `bson:"paused"`
-	ConsecutiveFailures int32         `bson:"failed_cycles"`
-	NextDue             time.Time     `bson:"next_due_at"`
-	Image               *OfferImage   `bson:"image"`
-	Link                *LinkRecord   `bson:"link"`
+	ID                  bson.ObjectID       `bson:"_id"`
+	SourceID            string              `bson:"source_id"`
+	URL                 string              `bson:"normalized_url"`
+	Active              bool                `bson:"active"`
+	Paused              bool                `bson:"paused"`
+	ConsecutiveFailures int32               `bson:"failed_cycles"`
+	NextDue             time.Time           `bson:"next_due_at"`
+	Image               *OfferImage         `bson:"image"`
+	Link                *LinkRecord         `bson:"link"`
+	PendingAudit        *CatalogChangeAudit `bson:"pending_audit,omitempty"`
 }
 
 type SourceRecord struct {

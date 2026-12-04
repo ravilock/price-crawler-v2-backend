@@ -14,7 +14,7 @@ import (
 
 // Reviews backs the private identity and anomaly review routes.
 type Reviews interface {
-	ListReviews(context.Context, string, string, string, int) (catalog.ReviewPage, error)
+	ListReviews(context.Context, string, string, string, string, int) (catalog.ReviewPage, error)
 	GetReview(context.Context, string) (catalog.Review, error)
 	DecideReview(context.Context, bson.ObjectID, string, catalog.ReviewDecisionInput) (catalog.Review, error)
 }
@@ -30,6 +30,7 @@ func NewReviews(service Reviews) *ReviewHandler { return &ReviewHandler{service:
 // @Security BearerAuth
 // @Param kind query string false "Review kind: identity or anomaly"
 // @Param status query string false "Review status: pending, approved, or rejected"
+// @Param domain query string false "Source host"
 // @Param cursor query string false "Opaque cursor from the previous page"
 // @Param limit query int false "Page size from 1 to 100" default(25)
 // @Success 200 {object} catalog.ReviewPage
@@ -44,11 +45,11 @@ func (h ReviewHandler) List(c *echo.Context) error {
 	if err != nil {
 		return catalogReadError(c, err)
 	}
-	kind, status, err := requests.BindReviewFilter(c)
+	kind, status, domain, err := requests.BindReviewFilter(c)
 	if err != nil {
 		return writeCatalogError(c, "invalid_input", nil, "", nil)
 	}
-	page, err := h.service.ListReviews(c.Request().Context(), kind, status, cursor, limit)
+	page, err := h.service.ListReviews(c.Request().Context(), kind, status, domain, cursor, limit)
 	if err != nil {
 		return catalogReadError(c, err)
 	}

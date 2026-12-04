@@ -8,6 +8,21 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
+// catalogChangeRecovery flushes the staged audits on changed products and
+// offers.
+type catalogChangeRecovery interface {
+	RecoverPending(context.Context, int) (int, error)
+}
+
+// RecoverCatalogChangeAudits saves each staged catalog audit, then clears the
+// staged entry only after its audit exists. A missing store is a no-op.
+func RecoverCatalogChangeAudits(ctx context.Context, store catalogChangeRecovery, limit int) (int, error) {
+	if store == nil {
+		return 0, nil
+	}
+	return store.RecoverPending(ctx, limit)
+}
+
 func (s *CollectionService) setRecovering(key string, active bool) {
 	s.activityMu.Lock()
 	defer s.activityMu.Unlock()

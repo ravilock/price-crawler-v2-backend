@@ -16,6 +16,7 @@ import (
 type jobIntentStore interface {
 	Enqueue(context.Context, models.JobIntent, string) (models.CollectionJob, bool, error)
 	Job(context.Context, string) (models.CollectionJob, error)
+	ListJobs(context.Context, catalog.JobListQuery, time.Time) ([]models.CollectionJob, *string, error)
 }
 
 // jobOfferStore is the offer state the job service owns.
@@ -93,6 +94,45 @@ func (s *JobService) JobStatus(ctx context.Context, jobID string) (catalog.Colle
 		return catalog.CollectionJobView{}, err
 	}
 	return collectionJobView(job, s.now()), nil
+}
+
+// ListJobs returns one page of the operator job list. The filters use the same
+// predicates as the dashboard counts.
+func (s *JobService) ListJobs(ctx context.Context, query catalog.JobListQuery) (catalog.JobPage, error) {
+	if query.Status != "" && !isOperatorJobStatus(query.Status) {
+		return catalog.JobPage{}, catalog.ErrInvalidInput
+	}
+	if query.Operation != "" && !isOperatorJobOperation(query.Operation) {
+		return catalog.JobPage{}, catalog.ErrInvalidInput
+	}
+	now := s.now()
+	jobs, next, err := s.jobs.ListJobs(ctx, query, now)
+	if err != nil {
+		return catalog.JobPage{}, err
+	}
+	page := catalog.JobPage{Items: []catalog.CollectionJobView{}, NextCursor: next}
+	for _, job := range jobs {
+		page.Items = append(page.Items, collectionJobView(job, now))
+	}
+	return page, nil
+}
+
+func isOperatorJobOperation(operation string) bool {
+	switch operation {
+	case "category_discovery", "store_wide_discovery", "product_retrieval":
+		return true
+	default:
+		return false
+	}
+}
+
+func isOperatorJobStatus(status string) bool {
+	switch status {
+	case models.JobStatusPending, models.JobStatusProcessing, models.JobStatusRetryWait, models.JobStatusCompleted, models.JobStatusFailed:
+		return true
+	default:
+		return false
+	}
 }
 
 // ReactivateOffer clears a pause or reactivates an inactive offer. The current

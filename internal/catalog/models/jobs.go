@@ -73,6 +73,9 @@ type CollectionJob struct {
 	ApprovalID             string           `bson:"approval_id"`
 	DiscoveryMode          string           `bson:"discovery_mode"`
 	DiscoveryCounts        *DiscoveryCounts `bson:"discovery_counts"`
+	// ListedAt is the immutable order time for the operator job list. It is set
+	// on insert and kept across retries.
+	ListedAt time.Time `bson:"listed_at,omitempty"`
 }
 
 // JobIntent is the saved work that starts one collection cycle.

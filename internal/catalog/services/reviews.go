@@ -19,7 +19,7 @@ type reviewStore interface {
 	CreateReview(context.Context, models.ReviewRecord) (models.ReviewRecord, bool, error)
 	FinalizeReview(context.Context, string, bson.M) (bool, error)
 	SaveReviewAudit(context.Context, models.ReviewAuditRecord) error
-	ListReviews(context.Context, string, string, string, int) ([]models.ReviewRecord, *string, error)
+	ListReviews(context.Context, string, string, string, string, int) ([]models.ReviewRecord, *string, error)
 	LatestPublishedAt(context.Context, bson.ObjectID) (time.Time, bool, error)
 	Observation(context.Context, string, bson.ObjectID) (models.PublicationObservation, error)
 	PriorPrices(context.Context, bson.ObjectID, time.Time) ([]int64, error)
@@ -56,14 +56,14 @@ func NewReviewService(reviews reviewStore, products reviewProducts) *ReviewServi
 }
 
 // ListReviews returns one page of private reviews.
-func (s *ReviewService) ListReviews(ctx context.Context, kind, status, cursor string, limit int) (catalog.ReviewPage, error) {
+func (s *ReviewService) ListReviews(ctx context.Context, kind, status, domain, cursor string, limit int) (catalog.ReviewPage, error) {
 	if kind != "" && kind != models.ReviewKindIdentity && kind != models.ReviewKindAnomaly {
 		return catalog.ReviewPage{}, catalog.ErrInvalidInput
 	}
 	if status != "" && status != models.ReviewStatusPending && status != models.ReviewStatusApproved && status != models.ReviewStatusRejected {
 		return catalog.ReviewPage{}, catalog.ErrInvalidInput
 	}
-	records, next, err := s.reviews.ListReviews(ctx, kind, status, cursor, limit)
+	records, next, err := s.reviews.ListReviews(ctx, kind, status, domain, cursor, limit)
 	if err != nil {
 		return catalog.ReviewPage{}, err
 	}
@@ -336,7 +336,8 @@ func (s *ReviewService) ensureLink(ctx context.Context, record models.ReviewReco
 		GTIN: observed.GTIN, Brand: observed.Brand, Model: observed.Model,
 		Variant: observed.Variant, Packaging: observed.Packaging, UnitCount: observed.UnitCount,
 	}
-	inserted, err := s.products.InsertOfferLink(ctx, record.OfferID, link)
+	linkCtx := catalog.WithAuditActor(ctx, actor.Hex())
+	inserted, err := s.products.InsertOfferLink(linkCtx, record.OfferID, link)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
@@ -33,6 +34,10 @@ func (s *PublicStore) InsertProduct(ctx context.Context, doc ProductRecord) erro
 	if search == (models.SearchKeys{}) {
 		search = catalog.ProductSearchKeys(displayTitle, doc.Brand, doc.Model)
 	}
+	// The application role can insert a product_identity but cannot update it,
+	// so the change audit is written directly with a stable event ID after the
+	// product exists. A retry repairs a missing audit; a failed insert leaves no
+	// phantom audit.
 	data := bson.M{
 		"_id": doc.ID, "title_normalized": doc.Title, "variant": doc.Variant, "packaging": doc.Packaging,
 		"display_title": displayTitle, "display_variant": displayVariant, "display_packaging": displayPackaging,
@@ -48,10 +53,19 @@ func (s *PublicStore) InsertProduct(ctx context.Context, doc ProductRecord) erro
 		data["gtin"] = doc.GTIN
 	}
 	_, err := s.products.InsertOne(ctx, data)
+	if err != nil && !mongo.IsDuplicateKeyError(err) {
+		return err
+	}
+	audit := newChangeAudit(ctx, models.AuditActionProductCreate, models.AuditEntityProduct, doc.ID.Hex(), nil,
+		bson.M{"title_normalized": doc.Title, "display_title": displayTitle})
+	audit.ID = deterministicAuditID(models.AuditEntityProduct, doc.ID.Hex(), models.AuditActionProductCreate)
+	if saveErr := NewChangeAudit(s.products.Database()).Save(ctx, audit); saveErr != nil {
+		return saveErr
+	}
 	if mongo.IsDuplicateKeyError(err) {
 		return ErrDuplicateProduct
 	}
-	return err
+	return nil
 }
 
 func (s *PublicStore) FindProduct(ctx context.Context, id bson.ObjectID) (ProductRecord, error) {
@@ -90,21 +104,42 @@ func (s *PublicStore) findProducts(ctx context.Context, filter bson.M) ([]Produc
 	return docs, nil
 }
 
-func (s *PublicStore) ListOperatorProducts(ctx context.Context, cursor string, limit int) (OperatorProductPage, error) {
+func (s *PublicStore) ListOperatorProducts(ctx context.Context, query catalog.OperatorProductQuery) (OperatorProductPage, error) {
 	page := OperatorProductPage{Items: []OperatorProduct{}}
-	if limit < 1 || limit > 100 {
+	if query.Limit < 1 || query.Limit > 100 {
 		return page, ErrInvalidInput
 	}
-	filter := bson.M{}
-	if cursor != "" {
-		last, err := requests.DecodeCursor(cursor, requests.CursorScope{Route: "operator_products"})
+	filters := requests.CanonicalFilters(map[string]string{"q": catalog.FoldText(query.Q)})
+	conditions := bson.A{}
+	if strings.TrimSpace(query.Q) != "" {
+		pattern := catalog.LiteralPattern(catalog.FoldText(query.Q))
+		conditions = append(conditions, bson.M{"$or": bson.A{
+			bson.M{"search.title": bson.M{"$regex": pattern}},
+			bson.M{"search.brand": bson.M{"$regex": pattern}},
+			bson.M{"search.model": bson.M{"$regex": pattern}},
+			bson.M{"gtin": strings.TrimSpace(query.Q)},
+		}})
+	}
+	if query.Cursor != "" {
+		last, err := requests.DecodeCursor(query.Cursor, requests.CursorScope{Route: "operator_products", Filters: filters})
 		if err != nil {
 			return page, err
 		}
 		id, _ := bson.ObjectIDFromHex(last.ID)
-		filter = bson.M{"$or": bson.A{bson.M{"title_normalized": bson.M{"$gt": last.Title}}, bson.M{"title_normalized": last.Title, "_id": bson.M{"$gt": id}}}}
+		conditions = append(conditions, bson.M{"$or": bson.A{
+			bson.M{"title_normalized": bson.M{"$gt": last.Title}},
+			bson.M{"title_normalized": last.Title, "_id": bson.M{"$gt": id}},
+		}})
 	}
-	rows, err := s.products.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "title_normalized", Value: 1}, {Key: "_id", Value: 1}}).SetLimit(int64(limit+1)))
+	filter := bson.M{}
+	switch len(conditions) {
+	case 0:
+	case 1:
+		filter = conditions[0].(bson.M)
+	default:
+		filter = bson.M{"$and": conditions}
+	}
+	rows, err := s.products.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "title_normalized", Value: 1}, {Key: "_id", Value: 1}}).SetLimit(int64(query.Limit+1)))
 	if err != nil {
 		return page, err
 	}
@@ -113,10 +148,10 @@ func (s *PublicStore) ListOperatorProducts(ctx context.Context, cursor string, l
 	if err := rows.All(ctx, &docs); err != nil {
 		return page, err
 	}
-	if len(docs) > limit {
-		docs = docs[:limit]
+	if len(docs) > query.Limit {
+		docs = docs[:query.Limit]
 		last := docs[len(docs)-1]
-		page.NextCursor = requests.EncodeCursor(requests.CursorScope{Route: "operator_products"}, requests.CursorPosition{Title: last.Title, ID: last.ID.Hex()})
+		page.NextCursor = requests.EncodeCursor(requests.CursorScope{Route: "operator_products", Filters: filters}, requests.CursorPosition{Title: last.Title, ID: last.ID.Hex()})
 	}
 	for _, doc := range docs {
 		page.Items = append(page.Items, OperatorProductFromRecord(doc))

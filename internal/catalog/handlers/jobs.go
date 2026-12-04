@@ -10,6 +10,7 @@ import (
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/requests"
+	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
 )
 
 // OperatorJobs backs the manual collection, job status, and reactivation
@@ -17,6 +18,7 @@ import (
 type OperatorJobs interface {
 	RequestOfferJob(context.Context, string, string) (catalog.CollectionJobView, bool, error)
 	JobStatus(context.Context, string) (catalog.CollectionJobView, error)
+	ListJobs(context.Context, catalog.JobListQuery) (catalog.JobPage, error)
 	ReactivateOffer(context.Context, string, string) error
 }
 
@@ -97,6 +99,31 @@ func (h JobHandler) JobStatus(c *echo.Context) error {
 	return c.JSON(http.StatusOK, view)
 }
 
+// @Summary List collection jobs
+// @Description Returns saved jobs from newest to oldest with optional filters.
+// @Description Requires the manager or admin role.
+// @Produce json
+// @Security BearerAuth
+// @Param cursor query string false "Opaque cursor from the previous page"
+// @Param limit query int false "Page size from 1 to 100" default(25)
+// @Param domain query string false "Source host"
+// @Param status query string false "Job status: pending, processing, retry_wait, completed, or failed"
+// @Param operation query string false "Operation: category_discovery, store_wide_discovery, or product_retrieval"
+// @Success 200 {object} catalog.JobPage
+// @Failure 400,401,403,503 {object} catalogErrorResponse
+// @Router /api/v1/operations/catalog/jobs [get]
+func (h JobHandler) List(c *echo.Context) error {
+	query, err := requests.BindJobListQuery(c)
+	if err != nil {
+		return catalogReadError(c, err)
+	}
+	page, err := h.service.ListJobs(c.Request().Context(), query)
+	if err != nil {
+		return catalogReadError(c, err)
+	}
+	return c.JSON(http.StatusOK, page)
+}
+
 // @Summary Reactivate an offer
 // @Description Accepts a nonblank reason. Clears a pause or uses one available place
 // @Description at the current limit to reactivate an inactive offer.
@@ -118,7 +145,12 @@ func (h JobHandler) Reactivate(c *echo.Context) error {
 	if requests.BindBody(c, &input) != nil || strings.TrimSpace(input.Reason) == "" {
 		return writeCatalogError(c, "invalid_input", map[string]string{"body": "required"}, "", nil)
 	}
-	err = h.service.ReactivateOffer(c.Request().Context(), offerID, input.Reason)
+	caller, ok := identity.FromContext(c)
+	if !ok {
+		return echo.ErrUnauthorized
+	}
+	ctx := catalog.WithAuditActor(c.Request().Context(), caller.Profile.ID.Hex())
+	err = h.service.ReactivateOffer(ctx, offerID, input.Reason)
 	switch {
 	case err == nil:
 		return c.JSON(http.StatusOK, catalog.ReactivationResult{OfferID: offerID, Status: "active"})

@@ -25,6 +25,7 @@ type errorResponse struct {
 // @Router /readyz [get]
 func New(probe func(context.Context) error, logger *slog.Logger) *echo.Echo {
 	server := echo.NewWithConfig(echo.Config{Logger: logger, Validator: requestValidator{validate: validator.New()}})
+	server.Use(CanonicalRequestLog(logger))
 	server.HTTPErrorHandler = func(c *echo.Context, err error) {
 		var response *httpresponse.Error
 		if errors.As(err, &response) {

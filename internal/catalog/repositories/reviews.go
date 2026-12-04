@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
@@ -67,11 +68,12 @@ func (r *Reviews) SaveReviewAudit(ctx context.Context, record models.ReviewAudit
 }
 
 // ListReviews returns one page of reviews ordered by creation time and ID with
-// the opaque cursor for the next page.
-func (r *Reviews) ListReviews(ctx context.Context, kind, status, cursor string, limit int) ([]models.ReviewRecord, *string, error) {
+// the opaque cursor for the next page. Domain filters by source host.
+func (r *Reviews) ListReviews(ctx context.Context, kind, status, domain, cursor string, limit int) ([]models.ReviewRecord, *string, error) {
 	if limit < 1 || limit > 100 {
 		return nil, nil, catalog.ErrInvalidInput
 	}
+	filters := requests.CanonicalFilters(map[string]string{"kind": kind, "status": status, "domain": domain})
 	filter := bson.D{}
 	if kind != "" {
 		filter = append(filter, bson.E{Key: "kind", Value: kind})
@@ -80,7 +82,7 @@ func (r *Reviews) ListReviews(ctx context.Context, kind, status, cursor string, 
 		filter = append(filter, bson.E{Key: "status", Value: status})
 	}
 	if cursor != "" {
-		last, err := requests.DecodeCursor(cursor, requests.CursorScope{Route: "reviews"})
+		last, err := requests.DecodeCursor(cursor, requests.CursorScope{Route: "reviews", Filters: filters})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -89,9 +91,20 @@ func (r *Reviews) ListReviews(ctx context.Context, kind, status, cursor string, 
 			bson.M{"created_at": last.Time, "_id": bson.M{"$lt": last.ID}},
 		}})
 	}
-	rows, err := r.collection().Find(ctx, filter, options.Find().
-		SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).
-		SetLimit(int64(limit+1)))
+	pipeline := mongo.Pipeline{{{Key: "$match", Value: filter}}}
+	if domain != "" {
+		pipeline = append(pipeline,
+			bson.D{{Key: "$lookup", Value: bson.M{"from": "catalog_offers", "localField": "offer_id", "foreignField": "_id", "as": "review_offer"}}},
+			bson.D{{Key: "$addFields", Value: bson.M{"review_source": bson.M{"$first": "$review_offer.source_id"}}}},
+			bson.D{{Key: "$lookup", Value: bson.M{"from": "catalog_sources", "localField": "review_source", "foreignField": "_id", "as": "review_source_doc"}}},
+			bson.D{{Key: "$match", Value: bson.M{"review_source_doc.host": strings.ToLower(strings.TrimSpace(domain))}}},
+		)
+	}
+	pipeline = append(pipeline,
+		bson.D{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}}},
+		bson.D{{Key: "$limit", Value: int64(limit + 1)}},
+	)
+	rows, err := r.collection().Aggregate(ctx, pipeline)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -104,7 +117,7 @@ func (r *Reviews) ListReviews(ctx context.Context, kind, status, cursor string, 
 	if len(saved) > limit {
 		saved = saved[:limit]
 		last := saved[len(saved)-1]
-		next = requests.EncodeCursor(requests.CursorScope{Route: "reviews"}, requests.CursorPosition{Time: last.CreatedAt.UTC(), ID: last.ID})
+		next = requests.EncodeCursor(requests.CursorScope{Route: "reviews", Filters: filters}, requests.CursorPosition{Time: last.CreatedAt.UTC(), ID: last.ID})
 	}
 	return saved, next, nil
 }

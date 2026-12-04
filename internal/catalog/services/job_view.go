@@ -73,6 +73,10 @@ func collectionJobView(job models.CollectionJob, now time.Time) catalog.Collecti
 		collected := job.CollectedAt.UTC()
 		view.CollectedAt = &collected
 	}
+	if !job.ListedAt.IsZero() {
+		listed := job.ListedAt.UTC()
+		view.ListedAt = &listed
+	}
 	view.Counts = job.DiscoveryCounts
 	return view
 }

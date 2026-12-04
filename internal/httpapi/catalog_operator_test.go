@@ -144,7 +144,7 @@ func TestOfferRegistrationReturnsLocation(t *testing.T) {
 func (s operatorProductStub) GetOffer(context.Context, string) (catalog.OperatorOffer, error) {
 	return catalog.OperatorOffer{}, s.err
 }
-func (s operatorProductStub) ListOffers(context.Context, string, int) (catalog.OfferPage, error) {
+func (s operatorProductStub) ListOffers(context.Context, catalog.OperatorOfferQuery) (catalog.OfferPage, error) {
 	return catalog.OfferPage{Items: []catalog.OperatorOffer{}}, s.err
 }
 
@@ -155,8 +155,12 @@ func (s operatorProductStub) ApproveLink(context.Context, string, bson.ObjectID,
 func (s operatorProductStub) CreateProduct(context.Context, string, catalog.ProductInput) (catalog.OperatorProduct, bool, error) {
 	return catalog.OperatorProduct{}, true, s.err
 }
-func (s operatorProductStub) ListOperatorProducts(context.Context, string, int) (catalog.OperatorProductPage, error) {
+func (s operatorProductStub) ListOperatorProducts(context.Context, catalog.OperatorProductQuery) (catalog.OperatorProductPage, error) {
 	return catalog.OperatorProductPage{Items: []catalog.OperatorProduct{}}, s.err
+}
+
+func (s operatorProductStub) Dashboard(context.Context, string, string) (catalog.OperatorDashboard, error) {
+	return catalog.OperatorDashboard{}, s.err
 }
 
 func TestOperatorProductsAuthorization(t *testing.T) {
@@ -297,6 +301,99 @@ func TestOfferRoutesRequireAuthorization(t *testing.T) {
 			rec = httptest.NewRecorder()
 			server.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusForbidden, rec.Code)
+		})
+	}
+}
+
+type jobStub struct{ err error }
+
+func (s jobStub) RequestOfferJob(context.Context, string, string) (catalog.CollectionJobView, bool, error) {
+	return catalog.CollectionJobView{}, false, s.err
+}
+func (s jobStub) JobStatus(context.Context, string) (catalog.CollectionJobView, error) {
+	return catalog.CollectionJobView{}, s.err
+}
+func (s jobStub) ListJobs(context.Context, catalog.JobListQuery) (catalog.JobPage, error) {
+	return catalog.JobPage{Items: []catalog.CollectionJobView{}}, s.err
+}
+func (s jobStub) ReactivateOffer(context.Context, string, string) error { return s.err }
+
+type reviewStub struct{ err error }
+
+func (s reviewStub) ListReviews(context.Context, string, string, string, string, int) (catalog.ReviewPage, error) {
+	return catalog.ReviewPage{Items: []catalog.Review{}}, s.err
+}
+func (s reviewStub) GetReview(context.Context, string) (catalog.Review, error) {
+	return catalog.Review{}, s.err
+}
+func (s reviewStub) DecideReview(context.Context, bson.ObjectID, string, catalog.ReviewDecisionInput) (catalog.Review, error) {
+	return catalog.Review{}, s.err
+}
+
+func TestOperatorReadRoutesAndRoles(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(_ context.Context, token string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{token}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server := New(nil, logger)
+	RegisterOperatorProducts(server, operatorProductStub{}, verify, profiles, logger)
+	RegisterOperatorJobs(server, jobStub{}, verify, profiles, logger)
+	RegisterOperatorReviews(server, reviewStub{}, verify, profiles, logger)
+	paths := []string{
+		"/api/v1/operations/catalog/dashboard",
+		"/api/v1/operations/catalog/sources",
+		"/api/v1/operations/catalog/offers",
+		"/api/v1/operations/catalog/products",
+		"/api/v1/operations/catalog/jobs",
+		"/api/v1/operations/catalog/reviews",
+	}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer manager")
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, "%s", rec.Body.String())
+			require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+
+			req = httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer entrepreneur")
+			rec = httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusForbidden, rec.Code)
+		})
+	}
+}
+
+func TestOperatorReadInvalidFilters(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(_ context.Context, token string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{token}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server := New(nil, logger)
+	RegisterOperatorProducts(server, operatorProductStub{}, verify, profiles, logger)
+	RegisterOperatorJobs(server, jobStub{}, verify, profiles, logger)
+	for _, path := range []string{
+		"/api/v1/operations/catalog/dashboard?status=other",
+		"/api/v1/operations/catalog/offers?status=other",
+		"/api/v1/operations/catalog/offers?freshness=other",
+		"/api/v1/operations/catalog/jobs?status=other",
+		"/api/v1/operations/catalog/jobs?operation=other",
+		"/api/v1/operations/catalog/products?limit=0",
+		"/api/v1/operations/catalog/products?q=a&q=b",
+	} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer manager")
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusBadRequest, rec.Code, "%s", rec.Body.String())
 		})
 	}
 }

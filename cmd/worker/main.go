@@ -19,6 +19,7 @@ import (
 	catalogservices "github.com/ravilock/price-crawler-v2-backend/internal/catalog/services"
 	monitoringservices "github.com/ravilock/price-crawler-v2-backend/internal/monitoring/services"
 
+	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -103,6 +104,7 @@ func run(ctx context.Context, logger *slog.Logger, command string) error {
 	reviewService.SetPublicationEventRecorder(alertRecorder)
 	collectionService.SetPublicationEventRecorder(alertRecorder)
 	alertReconciler := monitoringservices.NewAlertReconciler(database, alertRecorder)
+	catalogAudits := catalogrepositories.NewChangeAudit(database)
 
 	switch command {
 	case "scan-discovery":
@@ -112,7 +114,7 @@ func run(ctx context.Context, logger *slog.Logger, command string) error {
 		_, err := catalogservices.NewScheduler(scheduleStore, publicStore, jobsStore, dispatcher).ScanOffers(ctx)
 		return err
 	case "worker", "":
-		worker := &jobWorker{discovery: discoveryService, collection: collectionService, dispatcher: dispatcher, transport: transport, logger: logger, concurrency: workerConcurrency(), alerts: monitoringservices.NewAlertWorker(database, alertReconciler), alertRecovery: alertReconciler}
+		worker := &jobWorker{discovery: discoveryService, collection: collectionService, dispatcher: dispatcher, transport: transport, logger: logger, concurrency: workerConcurrency(), alerts: monitoringservices.NewAlertWorker(database, alertReconciler), alertRecovery: alertReconciler, catalogAudits: catalogAudits}
 		return worker.Run(ctx)
 	default:
 		return fmt.Errorf("unknown command %q", command)
@@ -153,6 +155,7 @@ type jobWorker struct {
 	concurrency   int
 	alerts        publicationAlertHandler
 	alertRecovery alertRecoveryHandler
+	catalogAudits *catalogrepositories.ChangeAudit
 }
 
 type publicationAlertHandler interface {
@@ -172,6 +175,9 @@ func (w *jobWorker) Run(ctx context.Context) error {
 			w.logger.Warn("initial alert recovery failed", "reason", err)
 		}
 	}
+	if _, err := catalogservices.RecoverCatalogChangeAudits(ctx, w.catalogAudits, scanBatch); err != nil {
+		w.logger.Warn("initial catalog audit recovery failed", "reason", err)
+	}
 	ticker := time.NewTicker(recoveryInterval)
 	defer ticker.Stop()
 	go func() {
@@ -188,38 +194,73 @@ func (w *jobWorker) Run(ctx context.Context) error {
 						w.logger.Warn("alert recovery failed", "reason", err)
 					}
 				}
+				if _, err := catalogservices.RecoverCatalogChangeAudits(ctx, w.catalogAudits, scanBatch); err != nil {
+					w.logger.Warn("catalog audit recovery failed", "reason", err)
+				}
 			}
 		}
 	}()
 	return w.transport.Consume(ctx, w.concurrency, w)
 }
 
-// HandleJob runs one delivered reference. A durable failure is acknowledged; a
-// transient failure returns the cycle to recovery.
+// HandleJob runs one delivered reference and writes one canonical attempt
+// summary. A durable failure is acknowledged; a transient failure returns the
+// cycle to recovery. A publication alert returns its error so the consumer
+// requeues the message.
 func (w *jobWorker) HandleJob(ctx context.Context, routingKey, jobID string) error {
+	start := time.Now()
+	attempt := catalogservices.CanonicalJobAttempt{
+		AttemptID: uuid.NewString(), Operation: catalogservices.JobOperationLabel(routingKey), JobID: jobID,
+	}
 	var err error
 	switch routingKey {
 	case catalogservices.JobRoutingDiscovery:
-		_, err = w.discovery.Run(ctx, jobID)
+		var job catalog.DiscoveryJob
+		job, err = w.discovery.Run(ctx, jobID)
+		attempt.SourceID = job.SourceID
+		attempt.Outcome, err = w.finishCatalogAttempt(ctx, jobID, job.Status, err)
 	case catalogservices.JobRoutingOffer:
-		_, err = w.collection.RunOfferJob(ctx, jobID)
+		var view catalog.CollectionJobView
+		view, err = w.collection.RunOfferJob(ctx, jobID)
+		attempt.OfferID = view.OfferID
+		attempt.Outcome, err = w.finishCatalogAttempt(ctx, jobID, view.Status, err)
 	case catalogservices.JobRoutingPublicationAlert:
 		if w.alerts == nil {
-			return errors.New("publication alert worker is unavailable")
+			attempt.Outcome, err = catalogservices.JobAttemptError, errors.New("publication alert worker is unavailable")
+		} else if err = w.alerts.HandlePublication(ctx, jobID); err != nil {
+			attempt.Outcome = catalogservices.JobAttemptRetry
+		} else {
+			attempt.Outcome = catalogservices.JobAttemptCompleted
 		}
-		return w.alerts.HandlePublication(ctx, jobID)
 	default:
 		w.logger.Warn("unknown routing key", "routing_key", routingKey)
-		return nil
+		attempt.Outcome = catalogservices.JobAttemptSkipped
 	}
-	if err == nil {
-		return nil
+	attempt.Duration = time.Since(start)
+	catalogservices.WriteCanonicalJobAttempt(w.logger, attempt)
+	return err
+}
+
+// finishCatalogAttempt maps a saved job status and any error to one attempt
+// outcome. A transient error returns the cycle to recovery. The catalog paths
+// acknowledge the message after a durable requeue or skip, so they return nil.
+func (w *jobWorker) finishCatalogAttempt(ctx context.Context, jobID, status string, err error) (string, error) {
+	switch {
+	case err == nil && status == models.JobStatusFailed:
+		return catalogservices.JobAttemptFailed, nil
+	case err == nil && status == models.JobStatusRetryWait:
+		// The worker acknowledged the message for a retry.
+		return catalogservices.JobAttemptRetry, nil
+	case err == nil:
+		return catalogservices.JobAttemptCompleted, nil
+	case errors.Is(err, catalog.ErrInvalidInput) || errors.Is(err, models.ErrRecordMissing):
+		return catalogservices.JobAttemptSkipped, nil
+	default:
+		if w.dispatcher != nil {
+			if requeueErr := w.dispatcher.Requeue(ctx, jobID); requeueErr != nil {
+				w.logger.Warn("requeue failed", "job_id", jobID, "reason", requeueErr)
+			}
+		}
+		return catalogservices.JobAttemptRetry, nil
 	}
-	if errors.Is(err, catalog.ErrInvalidInput) || errors.Is(err, models.ErrRecordMissing) {
-		return nil
-	}
-	if requeueErr := w.dispatcher.Requeue(ctx, jobID); requeueErr != nil {
-		w.logger.Warn("requeue failed", "job_id", jobID, "reason", requeueErr)
-	}
-	return nil
 }

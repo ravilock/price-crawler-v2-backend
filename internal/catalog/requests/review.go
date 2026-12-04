@@ -1,6 +1,8 @@
 package requests
 
 import (
+	"strings"
+
 	"github.com/labstack/echo/v5"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
 )
@@ -43,20 +45,22 @@ func BindReviewDecision(c *echo.Context) (catalog.ReviewDecisionInput, error) {
 type ReviewFilter struct {
 	Kind   string `query:"kind" validate:"omitempty,oneof=identity anomaly"`
 	Status string `query:"status" validate:"omitempty,oneof=pending approved rejected"`
+	Domain string `query:"domain" validate:"omitempty"`
 }
 
-// BindReviewFilter reads and validates the optional kind and status filters.
-func BindReviewFilter(c *echo.Context) (string, string, error) {
+// BindReviewFilter reads and validates the optional kind, status, and domain
+// filters.
+func BindReviewFilter(c *echo.Context) (string, string, string, error) {
 	values := c.QueryParams()
-	if len(values["kind"]) > 1 || len(values["status"]) > 1 {
-		return "", "", catalog.ErrInvalidInput
+	if len(values["kind"]) > 1 || len(values["status"]) > 1 || len(values["domain"]) > 1 {
+		return "", "", "", catalog.ErrInvalidInput
 	}
 	var filter ReviewFilter
 	if err := echo.BindQueryParams(c, &filter); err != nil {
-		return "", "", catalog.ErrInvalidInput
+		return "", "", "", catalog.ErrInvalidInput
 	}
 	if err := c.Validate(&filter); err != nil {
-		return "", "", catalog.ErrInvalidInput
+		return "", "", "", catalog.ErrInvalidInput
 	}
-	return filter.Kind, filter.Status, nil
+	return filter.Kind, filter.Status, strings.ToLower(strings.TrimSpace(filter.Domain)), nil
 }

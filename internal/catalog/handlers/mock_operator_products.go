@@ -137,6 +137,64 @@ func (_c *MockOperatorProducts_CreateProduct_Call) RunAndReturn(run func(context
 	return _c
 }
 
+// Dashboard provides a mock function with given fields: _a0, _a1, _a2
+func (_m *MockOperatorProducts) Dashboard(_a0 context.Context, _a1 string, _a2 string) (catalog.OperatorDashboard, error) {
+	ret := _m.Called(_a0, _a1, _a2)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Dashboard")
+	}
+
+	var r0 catalog.OperatorDashboard
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, string) (catalog.OperatorDashboard, error)); ok {
+		return rf(_a0, _a1, _a2)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, string, string) catalog.OperatorDashboard); ok {
+		r0 = rf(_a0, _a1, _a2)
+	} else {
+		r0 = ret.Get(0).(catalog.OperatorDashboard)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
+		r1 = rf(_a0, _a1, _a2)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockOperatorProducts_Dashboard_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Dashboard'
+type MockOperatorProducts_Dashboard_Call struct {
+	*mock.Call
+}
+
+// Dashboard is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 string
+//   - _a2 string
+func (_e *MockOperatorProducts_Expecter) Dashboard(_a0 interface{}, _a1 interface{}, _a2 interface{}) *MockOperatorProducts_Dashboard_Call {
+	return &MockOperatorProducts_Dashboard_Call{Call: _e.mock.On("Dashboard", _a0, _a1, _a2)}
+}
+
+func (_c *MockOperatorProducts_Dashboard_Call) Run(run func(_a0 context.Context, _a1 string, _a2 string)) *MockOperatorProducts_Dashboard_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(string), args[2].(string))
+	})
+	return _c
+}
+
+func (_c *MockOperatorProducts_Dashboard_Call) Return(_a0 catalog.OperatorDashboard, _a1 error) *MockOperatorProducts_Dashboard_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockOperatorProducts_Dashboard_Call) RunAndReturn(run func(context.Context, string, string) (catalog.OperatorDashboard, error)) *MockOperatorProducts_Dashboard_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetOffer provides a mock function with given fields: _a0, _a1
 func (_m *MockOperatorProducts) GetOffer(_a0 context.Context, _a1 string) (catalog.OperatorOffer, error) {
 	ret := _m.Called(_a0, _a1)
@@ -194,9 +252,9 @@ func (_c *MockOperatorProducts_GetOffer_Call) RunAndReturn(run func(context.Cont
 	return _c
 }
 
-// ListOffers provides a mock function with given fields: _a0, _a1, _a2
-func (_m *MockOperatorProducts) ListOffers(_a0 context.Context, _a1 string, _a2 int) (catalog.OfferPage, error) {
-	ret := _m.Called(_a0, _a1, _a2)
+// ListOffers provides a mock function with given fields: _a0, _a1
+func (_m *MockOperatorProducts) ListOffers(_a0 context.Context, _a1 catalog.OperatorOfferQuery) (catalog.OfferPage, error) {
+	ret := _m.Called(_a0, _a1)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListOffers")
@@ -204,17 +262,17 @@ func (_m *MockOperatorProducts) ListOffers(_a0 context.Context, _a1 string, _a2 
 
 	var r0 catalog.OfferPage
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, int) (catalog.OfferPage, error)); ok {
-		return rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(0).(func(context.Context, catalog.OperatorOfferQuery) (catalog.OfferPage, error)); ok {
+		return rf(_a0, _a1)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, int) catalog.OfferPage); ok {
-		r0 = rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(0).(func(context.Context, catalog.OperatorOfferQuery) catalog.OfferPage); ok {
+		r0 = rf(_a0, _a1)
 	} else {
 		r0 = ret.Get(0).(catalog.OfferPage)
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string, int) error); ok {
-		r1 = rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(1).(func(context.Context, catalog.OperatorOfferQuery) error); ok {
+		r1 = rf(_a0, _a1)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -229,15 +287,14 @@ type MockOperatorProducts_ListOffers_Call struct {
 
 // ListOffers is a helper method to define mock.On call
 //   - _a0 context.Context
-//   - _a1 string
-//   - _a2 int
-func (_e *MockOperatorProducts_Expecter) ListOffers(_a0 interface{}, _a1 interface{}, _a2 interface{}) *MockOperatorProducts_ListOffers_Call {
-	return &MockOperatorProducts_ListOffers_Call{Call: _e.mock.On("ListOffers", _a0, _a1, _a2)}
+//   - _a1 catalog.OperatorOfferQuery
+func (_e *MockOperatorProducts_Expecter) ListOffers(_a0 interface{}, _a1 interface{}) *MockOperatorProducts_ListOffers_Call {
+	return &MockOperatorProducts_ListOffers_Call{Call: _e.mock.On("ListOffers", _a0, _a1)}
 }
 
-func (_c *MockOperatorProducts_ListOffers_Call) Run(run func(_a0 context.Context, _a1 string, _a2 int)) *MockOperatorProducts_ListOffers_Call {
+func (_c *MockOperatorProducts_ListOffers_Call) Run(run func(_a0 context.Context, _a1 catalog.OperatorOfferQuery)) *MockOperatorProducts_ListOffers_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(string), args[2].(int))
+		run(args[0].(context.Context), args[1].(catalog.OperatorOfferQuery))
 	})
 	return _c
 }
@@ -247,14 +304,14 @@ func (_c *MockOperatorProducts_ListOffers_Call) Return(_a0 catalog.OfferPage, _a
 	return _c
 }
 
-func (_c *MockOperatorProducts_ListOffers_Call) RunAndReturn(run func(context.Context, string, int) (catalog.OfferPage, error)) *MockOperatorProducts_ListOffers_Call {
+func (_c *MockOperatorProducts_ListOffers_Call) RunAndReturn(run func(context.Context, catalog.OperatorOfferQuery) (catalog.OfferPage, error)) *MockOperatorProducts_ListOffers_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
-// ListOperatorProducts provides a mock function with given fields: _a0, _a1, _a2
-func (_m *MockOperatorProducts) ListOperatorProducts(_a0 context.Context, _a1 string, _a2 int) (catalog.OperatorProductPage, error) {
-	ret := _m.Called(_a0, _a1, _a2)
+// ListOperatorProducts provides a mock function with given fields: _a0, _a1
+func (_m *MockOperatorProducts) ListOperatorProducts(_a0 context.Context, _a1 catalog.OperatorProductQuery) (catalog.OperatorProductPage, error) {
+	ret := _m.Called(_a0, _a1)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListOperatorProducts")
@@ -262,17 +319,17 @@ func (_m *MockOperatorProducts) ListOperatorProducts(_a0 context.Context, _a1 st
 
 	var r0 catalog.OperatorProductPage
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, int) (catalog.OperatorProductPage, error)); ok {
-		return rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(0).(func(context.Context, catalog.OperatorProductQuery) (catalog.OperatorProductPage, error)); ok {
+		return rf(_a0, _a1)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, int) catalog.OperatorProductPage); ok {
-		r0 = rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(0).(func(context.Context, catalog.OperatorProductQuery) catalog.OperatorProductPage); ok {
+		r0 = rf(_a0, _a1)
 	} else {
 		r0 = ret.Get(0).(catalog.OperatorProductPage)
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string, int) error); ok {
-		r1 = rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(1).(func(context.Context, catalog.OperatorProductQuery) error); ok {
+		r1 = rf(_a0, _a1)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -287,15 +344,14 @@ type MockOperatorProducts_ListOperatorProducts_Call struct {
 
 // ListOperatorProducts is a helper method to define mock.On call
 //   - _a0 context.Context
-//   - _a1 string
-//   - _a2 int
-func (_e *MockOperatorProducts_Expecter) ListOperatorProducts(_a0 interface{}, _a1 interface{}, _a2 interface{}) *MockOperatorProducts_ListOperatorProducts_Call {
-	return &MockOperatorProducts_ListOperatorProducts_Call{Call: _e.mock.On("ListOperatorProducts", _a0, _a1, _a2)}
+//   - _a1 catalog.OperatorProductQuery
+func (_e *MockOperatorProducts_Expecter) ListOperatorProducts(_a0 interface{}, _a1 interface{}) *MockOperatorProducts_ListOperatorProducts_Call {
+	return &MockOperatorProducts_ListOperatorProducts_Call{Call: _e.mock.On("ListOperatorProducts", _a0, _a1)}
 }
 
-func (_c *MockOperatorProducts_ListOperatorProducts_Call) Run(run func(_a0 context.Context, _a1 string, _a2 int)) *MockOperatorProducts_ListOperatorProducts_Call {
+func (_c *MockOperatorProducts_ListOperatorProducts_Call) Run(run func(_a0 context.Context, _a1 catalog.OperatorProductQuery)) *MockOperatorProducts_ListOperatorProducts_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(string), args[2].(int))
+		run(args[0].(context.Context), args[1].(catalog.OperatorProductQuery))
 	})
 	return _c
 }
@@ -305,7 +361,7 @@ func (_c *MockOperatorProducts_ListOperatorProducts_Call) Return(_a0 catalog.Ope
 	return _c
 }
 
-func (_c *MockOperatorProducts_ListOperatorProducts_Call) RunAndReturn(run func(context.Context, string, int) (catalog.OperatorProductPage, error)) *MockOperatorProducts_ListOperatorProducts_Call {
+func (_c *MockOperatorProducts_ListOperatorProducts_Call) RunAndReturn(run func(context.Context, catalog.OperatorProductQuery) (catalog.OperatorProductPage, error)) *MockOperatorProducts_ListOperatorProducts_Call {
 	_c.Call.Return(run)
 	return _c
 }

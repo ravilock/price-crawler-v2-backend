@@ -36,6 +36,7 @@ func RegisterOperatorProducts(server *echo.Echo, store OperatorProducts, verify 
 
 func RegisterOperatorProductsHandler(server *echo.Echo, handler *handlers.OperatorProductHandler, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
 	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
+	group.GET("/dashboard", handler.Dashboard)
 	group.GET("/sources", handler.ListSources)
 	group.GET("/offers", handler.ListOffers)
 	group.GET("/offers/:id", handler.GetOffer)
@@ -71,6 +72,7 @@ func RegisterOperatorJobs(server *echo.Echo, service OperatorJobs, verify identi
 func RegisterOperatorJobsHandler(server *echo.Echo, handler *handlers.JobHandler, verify identity.VerifyAccessToken, profiles identity.ProfileStore, logger *slog.Logger) {
 	group := server.Group("/api/v1/operations/catalog", identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
 	group.POST("/offers/:id/jobs", handler.RequestOfferJob)
+	group.GET("/jobs", handler.List)
 	group.GET("/jobs/:jobId", handler.JobStatus)
 	group.PUT("/offers/:id/reactivation", handler.Reactivate)
 }

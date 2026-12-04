@@ -32,7 +32,7 @@ func TestCatalogProductIntake(t *testing.T) {
 	cursor := ""
 	found := false
 	for {
-		page, err := store.ListOperatorProducts(t.Context(), cursor, 2)
+		page, err := store.ListOperatorProducts(t.Context(), catalog.OperatorProductQuery{Cursor: cursor, Limit: 2})
 		require.NoError(t, err)
 		for _, item := range page.Items {
 			if item.ID == id.Hex() {
@@ -115,12 +115,12 @@ func TestOfferRegistrationCapacity(t *testing.T) {
 	require.Equal(t, saved.URL, detail.URL)
 	require.Equal(t, sourceID, detail.Source.ID)
 	require.Equal(t, "failed", detail.LastCollection.Status)
-	page, err := store.ListOffers(t.Context(), "", 100)
+	page, err := store.ListOffers(t.Context(), catalog.OperatorOfferQuery{Limit: 100})
 	require.NoError(t, err)
 	require.NotEmpty(t, page.Items)
 	sources, err := store.ListSources(t.Context(), "", 100)
 	require.NoError(t, err)
-	require.Contains(t, sources.Items, catalog.OperatorSource{ID: sourceID, Name: "Controlled", Category: "test", ActiveOfferLimit: 1, State: "active"})
+	require.Contains(t, sources.Items, catalog.OperatorSource{ID: sourceID, Name: "Controlled", Category: "test", Domain: "intake.test", ActiveOfferLimit: 1, State: "active"})
 }
 
 func TestCatalogLinkIntake(t *testing.T) {

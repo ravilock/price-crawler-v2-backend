@@ -9,6 +9,7 @@ import (
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/requests"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -43,7 +44,8 @@ func (r *Jobs) Enqueue(ctx context.Context, intent models.JobIntent, requestKey 
 	} else if !errors.Is(err, models.ErrRecordMissing) {
 		return models.CollectionJob{}, false, err
 	}
-	_, err := r.jobs.InsertOne(ctx, jobDocument(intent))
+	now := time.Now().UTC()
+	_, err := r.jobs.InsertOne(ctx, jobDocument(intent, now))
 	if err != nil {
 		if !mongo.IsDuplicateKeyError(err) {
 			return models.CollectionJob{}, false, err
@@ -60,7 +62,7 @@ func (r *Jobs) Enqueue(ctx context.Context, intent models.JobIntent, requestKey 
 		}
 		return saved, false, nil
 	}
-	job := jobFromIntent(intent)
+	job := jobFromIntent(intent, now)
 	if err := r.mapRequestKey(ctx, requestKey, job); err != nil {
 		return models.CollectionJob{}, false, err
 	}
@@ -370,7 +372,7 @@ func (r *Jobs) mapRequestKey(ctx context.Context, requestKey string, job models.
 	return nil
 }
 
-func jobDocument(intent models.JobIntent) bson.M {
+func jobDocument(intent models.JobIntent, now time.Time) bson.M {
 	document := bson.M{
 		"_id":            intent.ID,
 		"operation":      intent.Operation,
@@ -380,6 +382,7 @@ func jobDocument(intent models.JobIntent) bson.M {
 		"origins":        intent.Origins,
 		"dispatch_state": models.JobDispatchPending,
 		"attempt_count":  int32(0),
+		"listed_at":      now.UTC(),
 	}
 	if intent.ApprovalID != "" {
 		document["approval_id"] = intent.ApprovalID
@@ -390,7 +393,7 @@ func jobDocument(intent models.JobIntent) bson.M {
 	return document
 }
 
-func jobFromIntent(intent models.JobIntent) models.CollectionJob {
+func jobFromIntent(intent models.JobIntent, now time.Time) models.CollectionJob {
 	return models.CollectionJob{
 		ID:            intent.ID,
 		Operation:     intent.Operation,
@@ -401,6 +404,7 @@ func jobFromIntent(intent models.JobIntent) models.CollectionJob {
 		DispatchState: models.JobDispatchPending,
 		ApprovalID:    intent.ApprovalID,
 		DiscoveryMode: intent.DiscoveryMode,
+		ListedAt:      now.UTC(),
 	}
 }
 
@@ -429,4 +433,146 @@ func validateJobIntent(intent models.JobIntent) error {
 		return catalog.ErrInvalidInput
 	}
 	return nil
+}
+
+// ListJobs returns one page of the operator job list in descending order time
+// order. Domain and status use the same predicates as the dashboard.
+func (r *Jobs) ListJobs(ctx context.Context, query catalog.JobListQuery, asOf time.Time) ([]models.CollectionJob, *string, error) {
+	if query.Limit < 1 || query.Limit > 100 {
+		return nil, nil, catalog.ErrInvalidInput
+	}
+	if asOf.IsZero() {
+		asOf = time.Now().UTC()
+	}
+	filters := requests.CanonicalFilters(map[string]string{
+		"domain": query.Domain, "status": query.Status, "operation": query.Operation,
+	})
+	route := "operator_jobs"
+	var last requests.CursorPosition
+	if query.Cursor != "" {
+		position, err := requests.DecodeCursor(query.Cursor, requests.CursorScope{Route: route, Filters: filters})
+		if err != nil {
+			return nil, nil, err
+		}
+		last = position
+		if !position.AsOf.IsZero() {
+			asOf = position.AsOf
+		}
+	}
+	match := jobOperationMatch(query.Operation)
+	if match == nil {
+		return nil, nil, catalog.ErrInvalidInput
+	}
+	if query.Status != "" && !validJobStatus(query.Status) {
+		return nil, nil, catalog.ErrInvalidInput
+	}
+	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: match}},
+		{{Key: "$addFields", Value: bson.M{"job_status": jobStatusExpression(asOf)}}},
+	}
+	if query.Status != "" {
+		pipeline = append(pipeline, bson.D{{Key: "$match", Value: bson.M{"job_status": query.Status}}})
+	}
+	if query.Domain != "" {
+		domain := strings.ToLower(strings.TrimSpace(query.Domain))
+		pipeline = append(pipeline,
+			bson.D{{Key: "$lookup", Value: bson.M{
+				"from": "catalog_offers",
+				"let":  bson.M{"target": "$target"},
+				"pipeline": bson.A{
+					bson.M{"$match": bson.M{"$expr": bson.M{"$eq": bson.A{bson.M{"$toString": "$_id"}, "$$target"}}}},
+					bson.M{"$project": bson.M{"source_id": 1}},
+				},
+				"as": "job_offer",
+			}}},
+			bson.D{{Key: "$addFields", Value: bson.M{"job_source": bson.M{"$cond": bson.A{
+				bson.M{"$eq": bson.A{"$operation", models.JobOperationDiscovery}},
+				"$target", bson.M{"$first": "$job_offer.source_id"},
+			}}}}},
+			bson.D{{Key: "$lookup", Value: bson.M{"from": "catalog_sources", "localField": "job_source", "foreignField": "_id", "as": "job_source_doc"}}},
+			bson.D{{Key: "$match", Value: bson.M{"job_source_doc.host": domain}}},
+		)
+	} else {
+		pipeline = append(pipeline, bson.D{{Key: "$addFields", Value: bson.M{"job_source": ""}}})
+	}
+	pipeline = append(pipeline, bson.D{{Key: "$sort", Value: bson.D{{Key: "listed_at", Value: -1}, {Key: "_id", Value: -1}}}})
+	if query.Cursor != "" {
+		pipeline = append(pipeline, bson.D{{Key: "$match", Value: bson.D{{Key: "$or", Value: bson.A{
+			bson.D{{Key: "listed_at", Value: bson.M{"$lt": last.Time}}},
+			bson.D{{Key: "listed_at", Value: last.Time}, {Key: "_id", Value: bson.M{"$lt": last.ID}}},
+		}}}}})
+	}
+	pipeline = append(pipeline,
+		bson.D{{Key: "$limit", Value: int64(query.Limit + 1)}},
+		bson.D{{Key: "$unset", Value: bson.A{"job_status", "job_offer", "job_source", "job_source_doc"}}},
+	)
+	rows, err := r.jobs.Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = rows.Close(ctx) }()
+	var jobs []models.CollectionJob
+	if err := rows.All(ctx, &jobs); err != nil {
+		return nil, nil, err
+	}
+	var next *string
+	if len(jobs) > query.Limit {
+		jobs = jobs[:query.Limit]
+		lastJob := jobs[len(jobs)-1]
+		next = requests.EncodeCursor(requests.CursorScope{Route: route, Filters: filters, AsOf: asOf},
+			requests.CursorPosition{Time: lastJob.ListedAt.UTC(), ID: lastJob.ID})
+	}
+	return jobs, next, nil
+}
+
+// jobOperationMatch maps one operator operation name to the internal job
+// predicate. The empty name selects every operation.
+func jobOperationMatch(operation string) bson.M {
+	switch operation {
+	case "":
+		return bson.M{}
+	case "category_discovery":
+		return bson.M{"operation": models.JobOperationDiscovery, "discovery_mode": models.DiscoveryModeCategory}
+	case "store_wide_discovery":
+		return bson.M{"operation": models.JobOperationDiscovery, "discovery_mode": models.DiscoveryModeStoreWide}
+	case "product_retrieval":
+		return bson.M{"operation": models.JobOperationOfferCollection}
+	default:
+		return nil
+	}
+}
+
+func validJobStatus(status string) bool {
+	switch status {
+	case models.JobStatusPending, models.JobStatusProcessing, models.JobStatusRetryWait, models.JobStatusCompleted, models.JobStatusFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// jobStatusExpression is the operator job status rule as an aggregation
+// expression. It matches collectionJobView.
+func jobStatusExpression(asOf time.Time) bson.D {
+	terminal := bson.A{models.JobOutcomePublished, models.JobOutcomeHeld, models.JobOutcomeIdentityReview, models.JobOutcomeCompleted}
+	return bson.D{{Key: "$cond", Value: bson.A{
+		"$open",
+		bson.D{{Key: "$cond", Value: bson.A{
+			bson.D{{Key: "$and", Value: bson.A{
+				bson.D{{Key: "$ne", Value: bson.A{"$retry_at", nil}}},
+				bson.D{{Key: "$gt", Value: bson.A{"$retry_at", asOf}}},
+			}}},
+			models.JobStatusRetryWait,
+			bson.D{{Key: "$cond", Value: bson.A{
+				bson.D{{Key: "$gt", Value: bson.A{"$attempt_count", 0}}},
+				models.JobStatusProcessing,
+				models.JobStatusPending,
+			}}},
+		}}},
+		bson.D{{Key: "$cond", Value: bson.A{
+			bson.D{{Key: "$in", Value: bson.A{"$outcome", terminal}}},
+			models.JobStatusCompleted,
+			models.JobStatusFailed,
+		}}},
+	}}}
 }

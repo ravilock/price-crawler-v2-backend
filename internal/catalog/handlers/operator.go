@@ -17,12 +17,13 @@ import (
 
 type OperatorProducts interface {
 	CreateProduct(context.Context, string, catalog.ProductInput) (catalog.OperatorProduct, bool, error)
-	ListOperatorProducts(context.Context, string, int) (catalog.OperatorProductPage, error)
+	ListOperatorProducts(context.Context, catalog.OperatorProductQuery) (catalog.OperatorProductPage, error)
 	ApproveLink(context.Context, string, bson.ObjectID, catalog.LinkInput) error
 	ListSources(context.Context, string, int) (catalog.SourcePage, error)
 	RegisterOffer(context.Context, string, string) (catalog.OperatorOffer, error)
 	GetOffer(context.Context, string) (catalog.OperatorOffer, error)
-	ListOffers(context.Context, string, int) (catalog.OfferPage, error)
+	ListOffers(context.Context, catalog.OperatorOfferQuery) (catalog.OfferPage, error)
+	Dashboard(context.Context, string, string) (catalog.OperatorDashboard, error)
 }
 
 type OperatorCollections interface {
@@ -151,28 +152,51 @@ func (h OperatorProductHandler) ListSources(c *echo.Context) error {
 
 // @Summary List catalog offers
 // @Description Returns the private list of offers and their link status.
+// @Description Q matches the latest observation title, the linked product title, or the URL.
 // @Description Requires the manager or admin role.
 // @Produce json
 // @Security BearerAuth
 // @Param cursor query string false "Opaque cursor from the previous page"
 // @Param limit query int false "Page size from 1 to 100" default(25)
+// @Param q query string false "Literal title or URL text"
+// @Param domain query string false "Source host"
+// @Param status query string false "Offer status: active, inactive, or paused"
+// @Param freshness query string false "Freshness: current or expired"
 // @Success 200 {object} catalog.OfferPage
 // @Failure 400,401,403,503 {object} catalogErrorResponse
 // @Router /api/v1/operations/catalog/offers [get]
 func (h OperatorProductHandler) ListOffers(c *echo.Context) error {
-	limit, err := requests.BindLimit(c)
+	query, err := requests.BindOperatorOfferQuery(c)
 	if err != nil {
 		return catalogReadError(c, err)
 	}
-	cursor, err := requests.BindCursor(c)
-	if err != nil {
-		return catalogReadError(c, err)
-	}
-	page, err := h.store.ListOffers(c.Request().Context(), cursor, limit)
+	page, err := h.store.ListOffers(c.Request().Context(), query)
 	if err != nil {
 		return catalogReadError(c, err)
 	}
 	return c.JSON(http.StatusOK, page)
+}
+
+// @Summary Read the operations dashboard
+// @Description Returns counts of fresh offers, expired offers, failed collections, and pending reviews.
+// @Description Each count opens its filtered detail list. Requires the manager or admin role.
+// @Produce json
+// @Security BearerAuth
+// @Param domain query string false "Source host"
+// @Param status query string false "One count: current, expired, failed, or pending"
+// @Success 200 {object} catalog.OperatorDashboard
+// @Failure 400,401,403,503 {object} catalogErrorResponse
+// @Router /api/v1/operations/catalog/dashboard [get]
+func (h OperatorProductHandler) Dashboard(c *echo.Context) error {
+	domain, status, err := requests.BindDashboardQuery(c)
+	if err != nil {
+		return writeCatalogError(c, "invalid_input", nil, "", nil)
+	}
+	dashboard, err := h.store.Dashboard(c.Request().Context(), domain, status)
+	if err != nil {
+		return catalogReadError(c, err)
+	}
+	return c.JSON(http.StatusOK, dashboard)
 }
 
 // @Summary Read an offer
@@ -216,7 +240,12 @@ func (h OperatorProductHandler) RegisterOffer(c *echo.Context) error {
 	if requests.BindBody(c, &input) != nil {
 		return writeCatalogError(c, "invalid_input", nil, "", nil)
 	}
-	offer, err := h.store.RegisterOffer(c.Request().Context(), input.SourceID, input.URL)
+	caller, ok := identity.FromContext(c)
+	if !ok {
+		return echo.ErrUnauthorized
+	}
+	ctx := catalog.WithAuditActor(c.Request().Context(), caller.Profile.ID.Hex())
+	offer, err := h.store.RegisterOffer(ctx, input.SourceID, input.URL)
 	if err != nil {
 		var duplicate *catalog.DuplicateOfferError
 		var invalid *catalog.OfferValidationError
@@ -260,7 +289,8 @@ func (h OperatorProductHandler) ApproveLink(c *echo.Context) error {
 	if !ok {
 		return echo.ErrUnauthorized
 	}
-	err := h.store.ApproveLink(c.Request().Context(), c.Param("id"), caller.Profile.ID, input)
+	ctx := catalog.WithAuditActor(c.Request().Context(), caller.Profile.ID.Hex())
+	err := h.store.ApproveLink(ctx, c.Param("id"), caller.Profile.ID, input)
 	var invalid *catalog.OfferValidationError
 	switch {
 	case err == nil:
@@ -289,19 +319,16 @@ func (h OperatorProductHandler) ApproveLink(c *echo.Context) error {
 // @Security BearerAuth
 // @Param cursor query string false "Opaque cursor from the previous page"
 // @Param limit query int false "Page size from 1 to 100" default(25)
+// @Param q query string false "Literal title, brand, model, or full GTIN"
 // @Success 200 {object} catalog.OperatorProductPage
 // @Failure 400,401,403,503 {object} catalogErrorResponse
 // @Router /api/v1/operations/catalog/products [get]
 func (h OperatorProductHandler) ListProducts(c *echo.Context) error {
-	limit, err := requests.BindLimit(c)
+	query, err := requests.BindOperatorProductQuery(c)
 	if err != nil {
 		return catalogReadError(c, err)
 	}
-	cursor, err := requests.BindCursor(c)
-	if err != nil {
-		return catalogReadError(c, err)
-	}
-	page, err := h.store.ListOperatorProducts(c.Request().Context(), cursor, limit)
+	page, err := h.store.ListOperatorProducts(c.Request().Context(), query)
 	if err != nil {
 		return catalogReadError(c, err)
 	}
@@ -326,7 +353,12 @@ func (h OperatorProductHandler) CreateProduct(c *echo.Context) error {
 	if err != nil {
 		return writeCatalogError(c, "invalid_input", fields, "", nil)
 	}
-	product, created, err := h.store.CreateProduct(c.Request().Context(), c.Param("id"), input)
+	caller, ok := identity.FromContext(c)
+	if !ok {
+		return echo.ErrUnauthorized
+	}
+	ctx := catalog.WithAuditActor(c.Request().Context(), caller.Profile.ID.Hex())
+	product, created, err := h.store.CreateProduct(ctx, c.Param("id"), input)
 	if err != nil {
 		var invalid *catalog.ProductValidationError
 		switch {

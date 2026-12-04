@@ -2117,6 +2117,145 @@
                 }
             }
         },
+        "/api/v1/operations/catalog/dashboard": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns counts of fresh offers, expired offers, failed collections, and pending reviews.\nEach count opens its filtered detail list. Requires the manager or admin role.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "Read the operations dashboard",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Source host",
+                        "name": "domain",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "One count: current, expired, failed, or pending",
+                        "name": "status",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.OperatorDashboard"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operations/catalog/jobs": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns saved jobs from newest to oldest with optional filters.\nRequires the manager or admin role.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "List collection jobs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Opaque cursor from the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Page size from 1 to 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Source host",
+                        "name": "domain",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Job status: pending, processing, retry_wait, completed, or failed",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Operation: category_discovery, store_wide_discovery, or product_retrieval",
+                        "name": "operation",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.JobPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/operations/catalog/jobs/{jobId}": {
             "get": {
                 "security": [
@@ -2185,7 +2324,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the private list of offers and their link status.\nRequires the manager or admin role.",
+                "description": "Returns the private list of offers and their link status.\nQ matches the latest observation title, the linked product title, or the URL.\nRequires the manager or admin role.",
                 "produces": [
                     "application/json"
                 ],
@@ -2202,6 +2341,30 @@
                         "default": 25,
                         "description": "Page size from 1 to 100",
                         "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Literal title or URL text",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Source host",
+                        "name": "domain",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Offer status: active, inactive, or paused",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Freshness: current or expired",
+                        "name": "freshness",
                         "in": "query"
                     }
                 ],
@@ -2796,6 +2959,12 @@
                         "description": "Page size from 1 to 100",
                         "name": "limit",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Literal title, brand, model, or full GTIN",
+                        "name": "q",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2934,6 +3103,12 @@
                         "type": "string",
                         "description": "Review status: pending, approved, or rejected",
                         "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Source host",
+                        "name": "domain",
                         "in": "query"
                     },
                     {
@@ -3345,6 +3520,10 @@
                 "id": {
                     "type": "string"
                 },
+                "listedAt": {
+                    "description": "ListedAt is the saved order time. It can be an estimate for a retained job.",
+                    "type": "string"
+                },
                 "offerId": {
                     "type": "string"
                 },
@@ -3505,6 +3684,20 @@
                 }
             }
         },
+        "catalog.JobPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.CollectionJobView"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                }
+            }
+        },
         "catalog.LinkInput": {
             "type": "object",
             "properties": {
@@ -3574,6 +3767,37 @@
                 },
                 "url": {
                     "type": "string"
+                }
+            }
+        },
+        "catalog.OperatorCount": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "detailPath": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.OperatorDashboard": {
+            "type": "object",
+            "properties": {
+                "asOf": {
+                    "type": "string"
+                },
+                "expiredOffers": {
+                    "$ref": "#/definitions/catalog.OperatorCount"
+                },
+                "failedCollections": {
+                    "$ref": "#/definitions/catalog.OperatorCount"
+                },
+                "freshOffers": {
+                    "$ref": "#/definitions/catalog.OperatorCount"
+                },
+                "pendingReviews": {
+                    "$ref": "#/definitions/catalog.OperatorCount"
                 }
             }
         },
@@ -3679,6 +3903,9 @@
                     "type": "string"
                 },
                 "discoveryMode": {
+                    "type": "string"
+                },
+                "domain": {
                     "type": "string"
                 },
                 "id": {

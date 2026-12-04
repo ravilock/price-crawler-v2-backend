@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -42,6 +43,68 @@ func JobRoutingKey(operation string) string {
 		return JobRoutingDiscovery
 	}
 	return JobRoutingOffer
+}
+
+// Worker attempt outcomes for the canonical job attempt log.
+const (
+	JobAttemptCompleted = "completed"
+	JobAttemptRetry     = "retry"
+	JobAttemptFailed    = "failed"
+	JobAttemptSkipped   = "skipped"
+	JobAttemptError     = "error"
+)
+
+// JobOperationLabel maps one routing key to a safe operation name for a log.
+func JobOperationLabel(routingKey string) string {
+	switch routingKey {
+	case JobRoutingDiscovery:
+		return "discovery"
+	case JobRoutingOffer:
+		return "product_retrieval"
+	case JobRoutingPublicationAlert:
+		return "publication_alert"
+	default:
+		return "unknown"
+	}
+}
+
+// CanonicalJobAttempt is one completed worker attempt. It holds only safe
+// identifiers. It never holds credentials, raw payloads, or raw errors.
+type CanonicalJobAttempt struct {
+	AttemptID string
+	Operation string
+	Outcome   string
+	JobID     string
+	SourceID  string
+	OfferID   string
+	Domain    string
+	Duration  time.Duration
+}
+
+// WriteCanonicalJobAttempt writes one structured worker attempt summary.
+func WriteCanonicalJobAttempt(logger *slog.Logger, event CanonicalJobAttempt) {
+	if logger == nil {
+		return
+	}
+	attrs := []any{
+		"attempt_id", event.AttemptID,
+		"operation", event.Operation,
+		"outcome", event.Outcome,
+		"duration_ms", event.Duration.Milliseconds(),
+	}
+	if observationID.MatchString(event.JobID) {
+		attrs = append(attrs, "job_id", event.JobID)
+	}
+	if safeLogID.MatchString(event.SourceID) {
+		attrs = append(attrs, "source_id", event.SourceID)
+	}
+	if len(event.OfferID) == 24 && safeLogID.MatchString(event.OfferID) {
+		attrs = append(attrs, "offer_id", event.OfferID)
+	}
+	if safeLogHost.MatchString(event.Domain) {
+		attrs = append(attrs, "domain", event.Domain)
+	}
+	logger.Info("canonical_job_attempt", attrs...)
 }
 
 // JobTransport wraps one RabbitMQ channel. It sends only the job ID and waits
