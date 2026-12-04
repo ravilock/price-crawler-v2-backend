@@ -41,8 +41,8 @@ type productListRow struct {
 type publishedRow struct {
 	Product productDocument `bson:",inline"`
 	Offer   struct {
-		ID    bson.ObjectID     `bson:"_id"`
-		URL   string            `bson:"normalized_url"`
+		ID    bson.ObjectID      `bson:"_id"`
+		URL   string             `bson:"normalized_url"`
 		Image *models.OfferImage `bson:"image"`
 	} `bson:"offer"`
 	Source struct {

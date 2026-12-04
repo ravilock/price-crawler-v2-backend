@@ -22,12 +22,12 @@ type ProductImage struct {
 }
 
 type Product struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Brand     string    `json:"brand,omitempty"`
-	Model     string    `json:"model,omitempty"`
-	Variant   Variant   `json:"variant"`
-	Packaging Packaging `json:"packaging"`
+	ID        string        `json:"id"`
+	Title     string        `json:"title"`
+	Brand     string        `json:"brand,omitempty"`
+	Model     string        `json:"model,omitempty"`
+	Variant   Variant       `json:"variant"`
+	Packaging Packaging     `json:"packaging"`
 	Image     *ProductImage `json:"image,omitempty"`
 }
 
