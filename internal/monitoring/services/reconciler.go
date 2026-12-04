@@ -44,6 +44,9 @@ func (r *AlertReconciler) Reconcile(ctx context.Context) error {
 	if err := r.recoverStagingNotifications(ctx); err != nil {
 		return err
 	}
+	if err := r.recoverVisibleCommitIDs(ctx); err != nil {
+		return err
+	}
 	if err := r.recoverGroupAudits(ctx); err != nil {
 		return err
 	}
@@ -227,6 +230,60 @@ func (r *AlertReconciler) recoverStagingNotifications(ctx context.Context) error
 	return nil
 }
 
+// recoverVisibleCommitIDs removes a saved commit ID once its notification is
+// visible and its rule has no pending entry. A visible record is the proof of
+// completion, so the commit ID must not linger. recoverRules clears a rule that
+// still has a pending entry, so this pass skips such a rule (T089).
+func (r *AlertReconciler) recoverVisibleCommitIDs(ctx context.Context) error {
+	cursor, err := r.db.Collection("monitorings").Find(ctx, bson.M{
+		"committed_notification_ids": bson.M{"$exists": true, "$ne": bson.A{}},
+	})
+	if err != nil {
+		return monitoring.ErrUnavailable
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+	for cursor.Next(ctx) {
+		var record models.Record
+		if err := cursor.Decode(&record); err != nil {
+			return monitoring.ErrUnavailable
+		}
+		for _, id := range record.CommittedNotificationIDs {
+			var notification models.Notification
+			err := r.db.Collection("alert_notifications").FindOne(ctx, bson.M{"_id": id}).Decode(&notification)
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				continue
+			}
+			if err != nil {
+				return monitoring.ErrUnavailable
+			}
+			if notification.Status != models.NotificationStatusVisible {
+				continue
+			}
+			var rule struct {
+				Pending *models.PendingNotification `bson:"pending_notification"`
+			}
+			err = r.db.Collection("alert_rules").FindOne(ctx, bson.M{"_id": notification.RuleID},
+				options.FindOne().SetProjection(bson.M{"pending_notification": 1})).Decode(&rule)
+			switch {
+			case errors.Is(err, mongo.ErrNoDocuments):
+				// The rule is gone; the visible notification is the proof.
+			case err != nil:
+				return monitoring.ErrUnavailable
+			case rule.Pending != nil && rule.Pending.NotificationID == id:
+				// recoverRules clears this pending entry and the commit ID.
+				continue
+			}
+			if err := r.store.RemoveCommittedNotification(ctx, record.ID, id); err != nil && !errors.Is(err, monitoring.ErrNotFound) {
+				return err
+			}
+		}
+	}
+	if cursor.Err() != nil {
+		return monitoring.ErrUnavailable
+	}
+	return nil
+}
+
 // recoverGroupAudits finishes interrupted group and item mutations. It flushes
 // each pending audit entry by unique event key before it removes a tombstone.
 func (r *AlertReconciler) recoverGroupAudits(ctx context.Context) error {
@@ -339,6 +396,12 @@ func (r *AlertReconciler) ReconcileProduct(ctx context.Context, productID bson.O
 	if err != nil {
 		return monitoring.ErrUnavailable
 	}
+	// A current identity approval may have stopped before it saved its offer
+	// link. Repair the link first so the offer enters the reconciliation scan
+	// and its publication reaches the rule (T091).
+	if err := r.recoverIdentityApprovalLinks(ctx, productID); err != nil {
+		return err
+	}
 	offers, err := r.db.Collection("catalog_offers").Find(ctx, bson.M{"link.product_id": productID})
 	if err != nil {
 		return monitoring.ErrUnavailable
@@ -361,8 +424,67 @@ func (r *AlertReconciler) ReconcileProduct(ctx context.Context, productID bson.O
 	return nil
 }
 
+// recoverIdentityApprovalLinks repairs the offer link for every current
+// identity approval of one product. A stopped service may have saved the
+// approval without its link, so the offer stays outside the linked-offer scan
+// and its publication never reaches a rule (T091, FR-019).
+func (r *AlertReconciler) recoverIdentityApprovalLinks(ctx context.Context, productID bson.ObjectID) error {
+	cursor, err := r.db.Collection("catalog_reviews").Find(ctx, bson.M{
+		"kind": catalogmodels.ReviewKindIdentity, "status": catalogmodels.ReviewStatusApproved,
+		"publication_effect": catalogmodels.PublicationEffectCurrent, "product_id": productID,
+	})
+	if err != nil {
+		return monitoring.ErrUnavailable
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+	for cursor.Next(ctx) {
+		var review catalogmodels.ReviewRecord
+		if err := cursor.Decode(&review); err != nil {
+			return monitoring.ErrUnavailable
+		}
+		link := identityLink(review, productID)
+		_, err := r.db.Collection("catalog_offers").UpdateOne(ctx,
+			bson.M{"_id": review.OfferID, "link": bson.M{"$exists": false}},
+			bson.M{"$set": bson.M{"link": link, "updated_at": link.VerifiedAt}})
+		if err != nil {
+			return monitoring.ErrUnavailable
+		}
+	}
+	if cursor.Err() != nil {
+		return monitoring.ErrUnavailable
+	}
+	return nil
+}
+
+// identityLink rebuilds the offer link one current identity approval holds.
+func identityLink(review catalogmodels.ReviewRecord, productID bson.ObjectID) catalogmodels.LinkRecord {
+	actorID, _ := bson.ObjectIDFromHex(review.Actor)
+	link := catalogmodels.LinkRecord{
+		ProductID: productID, EvidenceMethod: review.EvidenceMethod,
+		EvidenceReference: review.EvidenceReference, ActorID: actorID,
+		VerifiedAt: review.DecidedAt.UTC(),
+	}
+	if review.Observed != nil {
+		link.GTIN = review.Observed.GTIN
+		link.Brand = review.Observed.Brand
+		link.Model = review.Observed.Model
+		link.Variant = review.Observed.Variant
+		link.Packaging = review.Observed.Packaging
+		link.UnitCount = review.Observed.UnitCount
+	}
+	return link
+}
+
 func (r *AlertReconciler) reconcileOffer(ctx context.Context, offerID bson.ObjectID, floor time.Time) error {
-	reviews, err := r.db.Collection("catalog_reviews").Find(ctx, bson.M{"offer_id": offerID, "status": catalogmodels.ReviewStatusApproved, "publication_effect": catalogmodels.PublicationEffectCurrent, "decided_at": bson.M{"$gte": floor}})
+	// The recovery limit uses the effective time: the later of collection time
+	// and decision time. A record is in range when either time reaches the
+	// floor, so a decision before the period with a collection inside it still
+	// recovers (T090, FR-008).
+	atOrAfterFloor := bson.A{
+		bson.M{"decided_at": bson.M{"$gte": floor}},
+		bson.M{"collected_at": bson.M{"$gte": floor}},
+	}
+	reviews, err := r.db.Collection("catalog_reviews").Find(ctx, bson.M{"offer_id": offerID, "status": catalogmodels.ReviewStatusApproved, "publication_effect": catalogmodels.PublicationEffectCurrent, "$or": atOrAfterFloor})
 	if err != nil {
 		return monitoring.ErrUnavailable
 	}
@@ -384,7 +506,7 @@ func (r *AlertReconciler) reconcileOffer(ctx context.Context, offerID bson.Objec
 	if reviews.Err() != nil {
 		return monitoring.ErrUnavailable
 	}
-	publications, err := r.db.Collection("offer_publications").Find(ctx, bson.M{"offer_id": offerID, "decision": catalogmodels.PublicationDecisionPublished, "decided_at": bson.M{"$gte": floor}})
+	publications, err := r.db.Collection("offer_publications").Find(ctx, bson.M{"offer_id": offerID, "decision": catalogmodels.PublicationDecisionPublished, "$or": atOrAfterFloor})
 	if err != nil {
 		return monitoring.ErrUnavailable
 	}
@@ -487,11 +609,6 @@ func processOrderedPublications(ctx context.Context, requestedID string, reconci
 }
 
 func (w *AlertWorker) evaluateEvent(ctx context.Context, event models.PublicationEvent) error {
-	// Bring every rule to the current monitoring lifecycle before evaluation.
-	// An event that arrives during a reactivation must not run on stale rules.
-	if err := w.reconciler.recoverMonitorings(ctx); err != nil {
-		return err
-	}
 	point := models.EventPoint{EffectiveAt: event.EffectiveAt, CollectedAt: event.CollectedAt, ObservationID: event.ID, OfferID: event.OfferID}
 	if EventObservationExpired(point) {
 		// An observation that expired at its effective time must not start an
@@ -527,6 +644,16 @@ func (w *AlertWorker) evaluateEvent(ctx context.Context, event models.Publicatio
 		if err != nil {
 			return err
 		}
+		if record.LifecycleVersion != rule.LifecycleVersion {
+			// A reactivation or deactivation happened after the worker read the
+			// rule. Sync the rule to the current lifecycle and keep the
+			// publication so a reactivated rule still evaluates it (T088,
+			// FR-020, FR-021).
+			rule, err = w.syncRuleLifecycle(ctx, rule, record)
+			if err != nil {
+				return err
+			}
+		}
 		if !record.Active || record.Deleting || !rule.MonitoringActive || record.LifecycleVersion != rule.LifecycleVersion {
 			continue
 		}
@@ -559,4 +686,31 @@ func (w *AlertWorker) evaluateEvent(ctx context.Context, event models.Publicatio
 		return monitoring.ErrUnavailable
 	}
 	return nil
+}
+
+// syncRuleLifecycle brings one rule to the current monitoring lifecycle when a
+// transition happened after the worker read the rule. A reactivated rule starts
+// a new period and keeps the publication for its next valid price. A deleted or
+// deactivated monitoring leaves the rule stopped (T088, FR-020, FR-021).
+func (w *AlertWorker) syncRuleLifecycle(ctx context.Context, rule models.Rule, record models.Record) (models.Rule, error) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	if record.Active && !record.Deleting {
+		period := record.CreatedAt
+		if record.PeriodStartedAt != nil {
+			period = *record.PeriodStartedAt
+		}
+		if err := w.store.ResetRulesReactivated(ctx, rule.MonitoringID, record.LifecycleVersion, period, now); err != nil {
+			return rule, err
+		}
+	} else if err := w.store.SyncRulesDeactivated(ctx, rule.MonitoringID, record.LifecycleVersion, now); err != nil {
+		return rule, err
+	}
+	fresh, err := w.store.GetRule(ctx, rule.OwnerID, rule.MonitoringID, rule.ID)
+	if errors.Is(err, monitoring.ErrNotFound) {
+		return rule, nil
+	}
+	if err != nil {
+		return rule, err
+	}
+	return fresh, nil
 }

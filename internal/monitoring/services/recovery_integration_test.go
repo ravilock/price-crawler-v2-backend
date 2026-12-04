@@ -412,6 +412,201 @@ func TestWorkerSkipsObservationExpiredAtEffectiveTime(t *testing.T) {
 	}
 }
 
+// TestWorkerAppliesPublicationAfterReactivation proves a reactivation that
+// happens after the worker reads the old rule state still applies the
+// publication. The worker syncs the rule to the newer lifecycle and sends one
+// notification (T088, FR-020, FR-021).
+func TestWorkerAppliesPublicationAfterReactivation(t *testing.T) {
+	db, admin := recoveryDatabases(t)
+	ctx := t.Context()
+	f := newRecoveryFixture(t, db, admin)
+	floor := f.now.Add(-2 * time.Hour)
+	f.monitoring.PeriodStartedAt = &floor
+	f.monitoring.CreatedAt = floor
+	f.rule.PeriodStartedAt = floor
+	f.rule.CreatedAt = floor
+	_, err := admin.Collection("monitorings").InsertOne(ctx, f.monitoring)
+	require.NoError(t, err)
+	_, err = admin.Collection("alert_rules").InsertOne(ctx, f.rule)
+	require.NoError(t, err)
+	offerID, observationID := bson.NewObjectID(), pipelineUUID(t)
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = admin.Collection("catalog_offers").DeleteOne(bg, bson.M{"_id": offerID})
+		_, _ = admin.Collection("price_observations").DeleteOne(bg, bson.M{"_id": observationID})
+		_, _ = admin.Collection("offer_publications").DeleteOne(bg, bson.M{"_id": observationID})
+		_, _ = admin.Collection("alert_publication_events").DeleteOne(bg, bson.M{"_id": observationID})
+	})
+	insertRecoveryOffer(t, admin, offerID, f.rule.ProductID, f.rule.OwnerID, floor)
+	collected, decided := f.now, f.now
+	insertRecoveryObservation(t, admin, observationID, offerID, collected, 80)
+	insertRecoveryPublication(t, admin, observationID, offerID, collected, decided, "published", "")
+
+	recorder := recoveryEventRecorder{events: repositories.NewPublicationEventRepository(db), productID: f.rule.ProductID}
+	reconciler := NewAlertReconciler(db, recorder)
+	require.NoError(t, reconciler.ReconcileProduct(ctx, f.rule.ProductID))
+
+	// Reactivate after reconciliation: the monitoring moves to a new period and
+	// a newer lifecycle, while the rule keeps the stale version. The event is at
+	// or after the new period, so the reactivated rule must evaluate it.
+	reactivated := f.now.Add(-time.Minute)
+	_, err = admin.Collection("monitorings").UpdateOne(ctx, bson.M{"_id": f.monitoring.ID}, bson.M{"$set": bson.M{
+		"active": true, "period_started_at": reactivated, "lifecycle_version": int64(2), "updated_at": reactivated,
+	}})
+	require.NoError(t, err)
+
+	worker := NewAlertWorker(db, reconciler)
+	require.NoError(t, worker.HandlePublication(ctx, observationID))
+	count, err := admin.Collection("alert_notifications").CountDocuments(ctx, bson.M{"rule_id": f.rule.ID, "event_key": observationID, "status": models.NotificationStatusVisible})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count, "a publication during reactivation must apply to the synchronized rule")
+}
+
+// TestRecoverVisibleCommitIDWithoutPendingRule proves the reconcile pass drops a
+// saved commit ID once its notification is visible and the rule has no pending
+// entry, and keeps the visible record (T089, FR-008, T062).
+func TestRecoverVisibleCommitIDWithoutPendingRule(t *testing.T) {
+	db, admin := recoveryDatabases(t)
+	f := newRecoveryFixture(t, db, admin)
+	f.notification.Status = models.NotificationStatusVisible
+	f.rule.PendingNotification = nil
+	f.monitoring.CommittedNotificationIDs = []bson.ObjectID{f.notification.ID}
+	f.insert(t)
+
+	reconciler := NewAlertReconciler(db)
+	require.NoError(t, reconciler.Reconcile(t.Context()))
+	require.NoError(t, reconciler.Reconcile(t.Context()))
+
+	var record models.Record
+	require.NoError(t, db.Collection("monitorings").FindOne(t.Context(), bson.M{"_id": f.monitoring.ID}).Decode(&record))
+	require.Empty(t, record.CommittedNotificationIDs, "a visible notification leaves no saved commit ID")
+	var saved models.Notification
+	require.NoError(t, db.Collection("alert_notifications").FindOne(t.Context(), bson.M{"_id": f.notification.ID}).Decode(&saved))
+	require.Equal(t, models.NotificationStatusVisible, saved.Status, "the visible notification must remain")
+}
+
+// TestPublicationRecoveryUsesLaterOfCollectionAndDecision proves the recovery
+// limit uses the later of collection time and decision time. A decision before
+// the rule period with a collection inside the period still recovers (T090).
+func TestPublicationRecoveryUsesLaterOfCollectionAndDecision(t *testing.T) {
+	for _, kind := range []string{"direct publication", "current approval"} {
+		t.Run(kind, func(t *testing.T) {
+			db, admin := recoveryDatabases(t)
+			ctx := t.Context()
+			f := newRecoveryFixture(t, db, admin)
+			floor := f.now.Add(-time.Hour)
+			collected := f.now.Add(-30 * time.Minute)
+			decided := f.now.Add(-2 * time.Hour)
+			f.monitoring.PeriodStartedAt = &floor
+			f.monitoring.CreatedAt = floor
+			f.rule.PeriodStartedAt = floor
+			f.rule.CreatedAt = floor
+			_, err := admin.Collection("monitorings").InsertOne(ctx, f.monitoring)
+			require.NoError(t, err)
+			_, err = admin.Collection("alert_rules").InsertOne(ctx, f.rule)
+			require.NoError(t, err)
+			offerID, observationID := bson.NewObjectID(), pipelineUUID(t)
+			t.Cleanup(func() {
+				bg := context.Background()
+				_, _ = admin.Collection("catalog_offers").DeleteOne(bg, bson.M{"_id": offerID})
+				_, _ = admin.Collection("price_observations").DeleteOne(bg, bson.M{"_id": observationID})
+				_, _ = admin.Collection("offer_publications").DeleteOne(bg, bson.M{"_id": observationID})
+				_, _ = admin.Collection("catalog_reviews").DeleteMany(bg, bson.M{"observation_id": observationID})
+				_, _ = admin.Collection("alert_publication_events").DeleteOne(bg, bson.M{"_id": observationID})
+			})
+			insertRecoveryOffer(t, admin, offerID, f.rule.ProductID, f.rule.OwnerID, floor)
+			insertRecoveryObservation(t, admin, observationID, offerID, collected, 80)
+			decision, effect := "published", ""
+			if kind == "current approval" {
+				decision, effect = "held", "current"
+			}
+			insertRecoveryPublication(t, admin, observationID, offerID, collected, decided, decision, effect)
+
+			recorder := recoveryEventRecorder{events: repositories.NewPublicationEventRepository(db), productID: f.rule.ProductID}
+			reconciler := NewAlertReconciler(db, recorder)
+			require.NoError(t, reconciler.ReconcileProduct(ctx, f.rule.ProductID))
+			require.NoError(t, reconciler.ReconcileProduct(ctx, f.rule.ProductID))
+			var event models.PublicationEvent
+			require.NoError(t, db.Collection("alert_publication_events").FindOne(ctx, bson.M{"_id": observationID}).Decode(&event))
+			require.Equal(t, collected, event.EffectiveAt, "effective time is the later of collection and decision")
+
+			worker := NewAlertWorker(db, reconciler)
+			require.NoError(t, worker.HandlePublication(ctx, observationID))
+			require.NoError(t, worker.HandlePublication(ctx, observationID))
+			count, err := admin.Collection("alert_notifications").CountDocuments(ctx, bson.M{"rule_id": f.rule.ID, "event_key": observationID, "status": models.NotificationStatusVisible})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, count)
+		})
+	}
+}
+
+// TestRecoverIdentityApprovalLink proves recovery repairs the offer link and the
+// publication for a current identity approval that stopped before it saved the
+// link, then delivers one notification (T091, FR-019).
+func TestRecoverIdentityApprovalLink(t *testing.T) {
+	db, admin := recoveryDatabases(t)
+	ctx := t.Context()
+	f := newRecoveryFixture(t, db, admin)
+	floor := f.now.Add(-2 * time.Hour)
+	collected := f.now.Add(-time.Hour)
+	decided := f.now.Add(-30 * time.Minute)
+	f.monitoring.PeriodStartedAt = &floor
+	f.monitoring.CreatedAt = floor
+	f.rule.PeriodStartedAt = floor
+	f.rule.CreatedAt = floor
+	_, err := admin.Collection("monitorings").InsertOne(ctx, f.monitoring)
+	require.NoError(t, err)
+	_, err = admin.Collection("alert_rules").InsertOne(ctx, f.rule)
+	require.NoError(t, err)
+	offerID, observationID := bson.NewObjectID(), pipelineUUID(t)
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = admin.Collection("catalog_offers").DeleteOne(bg, bson.M{"_id": offerID})
+		_, _ = admin.Collection("price_observations").DeleteOne(bg, bson.M{"_id": observationID})
+		_, _ = admin.Collection("offer_publications").DeleteOne(bg, bson.M{"_id": observationID})
+		_, _ = admin.Collection("catalog_reviews").DeleteMany(bg, bson.M{"observation_id": observationID})
+		_, _ = admin.Collection("alert_publication_events").DeleteOne(bg, bson.M{"_id": observationID})
+	})
+	// The offer has no link yet because the service stopped before it saved it.
+	_, err = admin.Collection("catalog_offers").InsertOne(ctx, bson.M{
+		"_id": offerID, "source_id": "recovery-test", "normalized_url": "https://example.test/" + offerID.Hex(),
+		"active": true, "created_at": floor, "updated_at": floor,
+	})
+	require.NoError(t, err)
+	insertRecoveryObservation(t, admin, observationID, offerID, collected, 80)
+	_, err = admin.Collection("catalog_reviews").InsertOne(ctx, bson.M{
+		"_id": pipelineUUID(t), "kind": "identity", "offer_id": offerID, "observation_id": observationID,
+		"product_id": f.rule.ProductID, "status": "approved", "publication_effect": "current",
+		"reason": "recovery", "actor": f.rule.OwnerID.Hex(), "collected_at": collected, "created_at": collected,
+		"decided_at": decided, "evidence_method": "brand_model", "evidence_reference": "recovery",
+		"observed": bson.M{"brand": "Test", "model": "Model"},
+	})
+	require.NoError(t, err)
+
+	recorder := recoveryEventRecorder{events: repositories.NewPublicationEventRepository(db), productID: f.rule.ProductID}
+	reconciler := NewAlertReconciler(db, recorder)
+	require.NoError(t, reconciler.ReconcileProduct(ctx, f.rule.ProductID))
+	require.NoError(t, reconciler.ReconcileProduct(ctx, f.rule.ProductID))
+
+	var offer struct {
+		Link *struct {
+			ProductID      bson.ObjectID `bson:"product_id"`
+			EvidenceMethod string        `bson:"evidence_method"`
+		} `bson:"link"`
+	}
+	require.NoError(t, admin.Collection("catalog_offers").FindOne(ctx, bson.M{"_id": offerID}).Decode(&offer))
+	require.NotNil(t, offer.Link, "recovery must save the offer link")
+	require.Equal(t, f.rule.ProductID, offer.Link.ProductID)
+	require.Equal(t, "brand_model", offer.Link.EvidenceMethod)
+
+	worker := NewAlertWorker(db, reconciler)
+	require.NoError(t, worker.HandlePublication(ctx, observationID))
+	require.NoError(t, worker.HandlePublication(ctx, observationID))
+	count, err := admin.Collection("alert_notifications").CountDocuments(ctx, bson.M{"rule_id": f.rule.ID, "event_key": observationID, "status": models.NotificationStatusVisible})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count, "recovery must deliver one notification for the repaired approval")
+}
+
 func insertRecoveryOffer(t *testing.T, db *mongo.Database, offerID, productID, owner bson.ObjectID, now time.Time) {
 	t.Helper()
 	_, err := db.Collection("catalog_offers").InsertOne(t.Context(), bson.M{"_id": offerID, "source_id": "recovery-test", "normalized_url": "https://example.test/" + offerID.Hex(), "active": true, "created_at": now, "updated_at": now, "link": bson.M{"product_id": productID, "evidence_method": "brand_model", "evidence_reference": "recovery", "actor_id": owner, "verified_at": now, "brand": "Test", "model": offerID.Hex()}})
