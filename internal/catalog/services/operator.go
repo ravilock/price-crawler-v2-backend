@@ -77,7 +77,7 @@ func (s *Operator) RegisterOffer(ctx context.Context, sourceID, rawURL string) (
 	if err != nil {
 		return catalog.OperatorOffer{}, err
 	}
-	if source.Limit < 1 || source.Limit > 100 || count >= int64(source.Limit) {
+	if source.Limit < 1 || source.Limit > maxActiveOfferLimit() || count >= int64(source.Limit) {
 		return catalog.OperatorOffer{}, catalog.ErrOfferLimit
 	}
 	offer := catalog.OfferRecord{ID: bson.NewObjectID(), SourceID: sourceID, URL: normalized}
@@ -153,7 +153,7 @@ func (s *Operator) ReactivateOffer(ctx context.Context, rawOfferID, reason strin
 		if err != nil {
 			return err
 		}
-		if source.Limit < 1 || source.Limit > 100 || count >= int64(source.Limit) {
+		if source.Limit < 1 || source.Limit > maxActiveOfferLimit() || count >= int64(source.Limit) {
 			return catalog.ErrOfferLimit
 		}
 		matched, err := s.ActivateOffer(ctx, offerID, time.Now().UTC())

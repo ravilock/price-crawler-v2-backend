@@ -42,7 +42,7 @@ func (s *OfferCapacityService) Recover(ctx context.Context) error {
 
 // Reserve takes one in-flight place. A false result is an offer-limit denial.
 func (s *OfferCapacityService) Reserve(ctx context.Context, source string, limit int32) (*CapacityLease, error) {
-	if s == nil || s.store == nil || source == "" || limit < 1 || limit > 100 {
+	if s == nil || s.store == nil || source == "" || limit < 1 || limit > maxActiveOfferLimit() {
 		return nil, catalog.ErrOfferLimit
 	}
 	token, err := newUUID()
