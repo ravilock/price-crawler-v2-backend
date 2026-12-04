@@ -16,4 +16,7 @@ type ComparisonRow struct {
 	PriceCents                     *int64
 	PaymentCondition               string
 	OfferImage                     *OfferImage
+	// CurrentSource is true when the observation is published as a current
+	// price and is not limited to history-only visibility.
+	CurrentSource bool
 }

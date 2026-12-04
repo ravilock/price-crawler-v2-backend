@@ -7,6 +7,7 @@ import (
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/assemblers"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/repositories"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -62,13 +63,13 @@ func compareRows(rows []models.ComparisonRow, now time.Time) catalog.Comparison 
 			continue
 		}
 		seen[row.OfferID] = true
-		collected := row.CollectedAt.UTC()
-		current := now.Before(collected.Add(24 * time.Hour))
-		freshness := "expired"
-		if current {
-			freshness = "current"
+		evaluation := repositories.CurrentPriceEvaluation{
+			CurrentSource: row.CurrentSource,
+			CollectedAt:   row.CollectedAt.UTC(),
+			Availability:  row.Availability,
+			PriceCents:    row.PriceCents,
 		}
-		eligible := current && !collected.After(now) && row.Availability == "available" && row.PriceCents != nil
+		freshness, eligible := evaluation.Freshness(now), evaluation.Eligible(now)
 		offer := assemblers.Offer(row, freshness, eligible)
 		result.Offers = append(result.Offers, offer)
 		if !eligible {

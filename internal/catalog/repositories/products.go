@@ -3,6 +3,9 @@ package repositories
 import (
 	"context"
 	"errors"
+
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/requests"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -72,7 +75,7 @@ func (s *PublicStore) ListOperatorProducts(ctx context.Context, cursor string, l
 	}
 	filter := bson.M{}
 	if cursor != "" {
-		last, err := decodeCursor(cursor, "operator_products", "")
+		last, err := requests.DecodeCursor(cursor, requests.CursorScope{Route: "operator_products"})
 		if err != nil {
 			return page, err
 		}
@@ -91,7 +94,7 @@ func (s *PublicStore) ListOperatorProducts(ctx context.Context, cursor string, l
 	if len(docs) > limit {
 		docs = docs[:limit]
 		last := docs[len(docs)-1]
-		page.NextCursor = encodeCursor(pageCursor{Route: "operator_products", Title: last.Title, ID: last.ID.Hex()})
+		page.NextCursor = requests.EncodeCursor(requests.CursorScope{Route: "operator_products"}, requests.CursorPosition{Title: last.Title, ID: last.ID.Hex()})
 	}
 	for _, doc := range docs {
 		page.Items = append(page.Items, OperatorProductFromRecord(doc))

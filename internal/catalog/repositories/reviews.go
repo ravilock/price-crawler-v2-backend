@@ -7,6 +7,7 @@ import (
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/requests"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -79,7 +80,7 @@ func (r *Reviews) ListReviews(ctx context.Context, kind, status, cursor string, 
 		filter = append(filter, bson.E{Key: "status", Value: status})
 	}
 	if cursor != "" {
-		last, err := decodeCursor(cursor, "reviews", "")
+		last, err := requests.DecodeCursor(cursor, requests.CursorScope{Route: "reviews"})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -103,7 +104,7 @@ func (r *Reviews) ListReviews(ctx context.Context, kind, status, cursor string, 
 	if len(saved) > limit {
 		saved = saved[:limit]
 		last := saved[len(saved)-1]
-		next = encodeCursor(pageCursor{Route: "reviews", Time: last.CreatedAt.UTC(), ID: last.ID})
+		next = requests.EncodeCursor(requests.CursorScope{Route: "reviews"}, requests.CursorPosition{Time: last.CreatedAt.UTC(), ID: last.ID})
 	}
 	return saved, next, nil
 }

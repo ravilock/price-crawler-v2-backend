@@ -56,7 +56,7 @@ func TestCompareUsesRepositoryRows(t *testing.T) {
 	price := int64(250)
 	store := NewMockPublicRepository(t)
 	store.EXPECT().ComparisonRows(mock.Anything, product).Return([]models.ComparisonRow{{
-		ProductID: product.Hex(), OfferID: offer, CollectedAt: now.Add(-time.Hour), Availability: "available", PriceCents: &price,
+		ProductID: product.Hex(), OfferID: offer, CollectedAt: now.Add(-time.Hour), Availability: "available", PriceCents: &price, CurrentSource: true,
 	}}, nil).Once()
 	result, err := NewPublic(store).Compare(t.Context(), product.Hex(), now)
 	require.NoError(t, err)
@@ -75,6 +75,7 @@ func TestComparePublishedRows(t *testing.T) {
 		r.Availability = status
 		r.PriceCents = amount
 		r.PaymentCondition = "pix"
+		r.CurrentSource = true
 		return r
 	}
 	result := compareRows([]models.ComparisonRow{
@@ -92,4 +93,19 @@ func TestComparePublishedRows(t *testing.T) {
 	require.Empty(t, result.BestOfferIDs)
 	require.Equal(t, "expired", result.Offers[0].Freshness)
 	require.False(t, result.Offers[1].Eligible)
+}
+
+func TestCompareExcludesHistoryOnlySourceFromBestPrice(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	price := int64(100)
+	offer := bson.NewObjectID()
+	// The observation is fresh and available, but a history-only approval
+	// removes it from the current price selection.
+	historyOnly := models.ComparisonRow{
+		OfferID: offer, CollectedAt: now.Add(-time.Hour), Availability: "available", PriceCents: &price, CurrentSource: false,
+	}
+	result := compareRows([]models.ComparisonRow{historyOnly}, now)
+	require.Empty(t, result.BestOfferIDs)
+	require.Equal(t, "current", result.Offers[0].Freshness)
+	require.False(t, result.Offers[0].Eligible)
 }

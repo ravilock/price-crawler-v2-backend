@@ -3,10 +3,13 @@ package repositories
 import (
 	"context"
 	"errors"
+	"time"
+
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/requests"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
-	"time"
 )
 
 func (s *PublicStore) ListSources(ctx context.Context, cursor string, limit int) (SourcePage, error) {
@@ -16,7 +19,7 @@ func (s *PublicStore) ListSources(ctx context.Context, cursor string, limit int)
 	}
 	filter := bson.M{"active": true}
 	if cursor != "" {
-		last, err := decodeCursor(cursor, "operator_sources", "")
+		last, err := requests.DecodeCursor(cursor, requests.CursorScope{Route: "operator_sources"})
 		if err != nil {
 			return page, err
 		}
@@ -33,7 +36,7 @@ func (s *PublicStore) ListSources(ctx context.Context, cursor string, limit int)
 	}
 	if len(docs) > limit {
 		docs = docs[:limit]
-		page.NextCursor = encodeCursor(pageCursor{Route: "operator_sources", ID: docs[len(docs)-1].ID})
+		page.NextCursor = requests.EncodeCursor(requests.CursorScope{Route: "operator_sources"}, requests.CursorPosition{ID: docs[len(docs)-1].ID})
 	}
 	for _, source := range docs {
 		item := OperatorSource{ID: source.ID, Name: source.Name, Category: source.Category, ActiveOfferLimit: source.Limit, State: "active"}
@@ -176,7 +179,7 @@ func (s *PublicStore) ListOffers(ctx context.Context, cursor string, limit int) 
 	}
 	filter := bson.M{}
 	if cursor != "" {
-		last, err := decodeCursor(cursor, "operator_offers", "")
+		last, err := requests.DecodeCursor(cursor, requests.CursorScope{Route: "operator_offers"})
 		if err != nil {
 			return page, err
 		}
@@ -194,7 +197,7 @@ func (s *PublicStore) ListOffers(ctx context.Context, cursor string, limit int) 
 	}
 	if len(docs) > limit {
 		docs = docs[:limit]
-		page.NextCursor = encodeCursor(pageCursor{Route: "operator_offers", ID: docs[len(docs)-1].ID.Hex()})
+		page.NextCursor = requests.EncodeCursor(requests.CursorScope{Route: "operator_offers"}, requests.CursorPosition{ID: docs[len(docs)-1].ID.Hex()})
 	}
 	for _, doc := range docs {
 		page.Items = append(page.Items, OperatorOfferFromRecord(doc))

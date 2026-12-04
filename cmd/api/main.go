@@ -110,6 +110,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			"user_profiles", "product_identities", "monitorings",
 			"alert_rules", "alert_notifications", "alert_publication_events",
 			"interest_groups", "interest_group_items", "monitoring_audit",
+			"catalog_change_audit",
 		}
 		names, err := database.ListCollectionNames(ctx, bson.D{{Key: "name", Value: bson.D{{Key: "$in", Value: required}}}},
 			options.ListCollections().SetAuthorizedCollections(true))

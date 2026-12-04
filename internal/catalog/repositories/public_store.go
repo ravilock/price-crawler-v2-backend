@@ -2,15 +2,12 @@ package repositories
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
-	"regexp"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/assemblers"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/requests"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -55,6 +52,11 @@ type publishedRow struct {
 		PriceCents       *int64    `bson:"price_cents"`
 		PaymentCondition string    `bson:"payment_condition"`
 	} `bson:"observation"`
+	Publication struct {
+		Decision string `bson:"decision"`
+	} `bson:"publication"`
+	CurrentApproved     bool `bson:"current_approved"`
+	HistoryOnlyApproved bool `bson:"history_only_approved"`
 }
 
 func (r publishedRow) price() *Price {
@@ -82,6 +84,18 @@ func publishedPipeline(match bson.D) mongo.Pipeline {
 		}
 	}
 	unwind := func(path string) bson.D { return bson.D{{Key: "$unwind", Value: "$" + path}} }
+	// anyApproval reports whether the observation has an approved review with
+	// the given publication effect.
+	anyApproval := func(effect string) bson.D {
+		return bson.D{{Key: "$anyElementTrue", Value: bson.D{{Key: "$map", Value: bson.D{
+			{Key: "input", Value: "$review"},
+			{Key: "as", Value: "r"},
+			{Key: "in", Value: bson.D{{Key: "$and", Value: bson.A{
+				bson.D{{Key: "$eq", Value: bson.A{"$$r.status", models.ReviewStatusApproved}}},
+				bson.D{{Key: "$eq", Value: bson.A{"$$r.publication_effect", effect}}},
+			}}}},
+		}}}}}
+	}
 	return mongo.Pipeline{
 		{{Key: "$match", Value: match}},
 		lookup("catalog_offers", "_id", "link.product_id", "offer"), unwind("offer"),
@@ -99,49 +113,15 @@ func publishedPipeline(match bson.D) mongo.Pipeline {
 				}}}},
 			},
 		}}}}},
+		// Keep the approval effects so the current-price rule can prefer a
+		// current approval and drop a history-only observation.
+		{{Key: "$addFields", Value: bson.D{
+			{Key: "current_approved", Value: anyApproval(models.PublicationEffectCurrent)},
+			{Key: "history_only_approved", Value: anyApproval(models.PublicationEffectHistoryOnly)},
+		}}},
 		lookup("price_observations", "publication._id", "_id", "observation"), unwind("observation"),
 		{{Key: "$match", Value: bson.D{{Key: "$expr", Value: bson.D{{Key: "$eq", Value: bson.A{"$observation.offer_id", "$offer._id"}}}}}}},
 	}
-}
-
-type pageCursor struct {
-	Route   string    `json:"r"`
-	Product string    `json:"p,omitempty"`
-	Title   string    `json:"t,omitempty"`
-	ID      string    `json:"i"`
-	Time    time.Time `json:"d"`
-}
-
-var observationID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-
-func encodeCursor(cursor pageCursor) *string {
-	data, _ := json.Marshal(cursor)
-	encoded := base64.RawURLEncoding.EncodeToString(data)
-	return &encoded
-}
-
-func decodeCursor(value, route, product string) (pageCursor, error) {
-	var cursor pageCursor
-	data, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil || json.Unmarshal(data, &cursor) != nil || cursor.Route != route || cursor.Product != product || cursor.ID == "" {
-		return pageCursor{}, ErrInvalidInput
-	}
-	if route == "products" || route == "operator_products" {
-		if _, err := bson.ObjectIDFromHex(cursor.ID); err != nil || cursor.Title == "" {
-			return pageCursor{}, ErrInvalidInput
-		}
-	} else if route == "operator_offers" {
-		if _, err := bson.ObjectIDFromHex(cursor.ID); err != nil {
-			return pageCursor{}, ErrInvalidInput
-		}
-	} else if route == "operator_sources" {
-		if strings.TrimSpace(cursor.ID) == "" {
-			return pageCursor{}, ErrInvalidInput
-		}
-	} else if cursor.Time.IsZero() || !observationID.MatchString(cursor.ID) {
-		return pageCursor{}, ErrInvalidInput
-	}
-	return cursor, nil
 }
 
 func (s *PublicStore) ListProducts(ctx context.Context, cursor string, limit int) (ProductPage, error) {
@@ -151,7 +131,7 @@ func (s *PublicStore) ListProducts(ctx context.Context, cursor string, limit int
 	}
 	match := bson.D{}
 	if cursor != "" {
-		last, err := decodeCursor(cursor, "products", "")
+		last, err := requests.DecodeCursor(cursor, requests.CursorScope{Route: "products"})
 		if err != nil {
 			return page, err
 		}
@@ -186,7 +166,7 @@ func (s *PublicStore) ListProducts(ctx context.Context, cursor string, limit int
 	if len(docs) > limit {
 		docs = docs[:limit]
 		last := docs[len(docs)-1]
-		page.NextCursor = encodeCursor(pageCursor{Route: "products", Title: last.Title, ID: last.ID.Hex()})
+		page.NextCursor = requests.EncodeCursor(requests.CursorScope{Route: "products"}, requests.CursorPosition{Title: last.Title, ID: last.ID.Hex()})
 	}
 	for _, doc := range docs {
 		page.Items = append(page.Items, publicProduct(doc.ProductRecord, doc.Offer.Image))
@@ -210,6 +190,9 @@ func (s *PublicStore) readRows(ctx context.Context, pipeline mongo.Pipeline) ([]
 		{Key: "observation.availability", Value: 1},
 		{Key: "observation.price_cents", Value: 1},
 		{Key: "observation.payment_condition", Value: 1},
+		{Key: "publication.decision", Value: 1},
+		{Key: "current_approved", Value: 1},
+		{Key: "history_only_approved", Value: 1},
 	}}})
 	rows, err := s.products.Aggregate(ctx, pipeline)
 	if err != nil {
@@ -232,7 +215,7 @@ func (s *PublicStore) History(ctx context.Context, product, cursor string, limit
 	product = id.Hex()
 	pipeline := publishedPipeline(bson.D{{Key: "_id", Value: id}})
 	if cursor != "" {
-		last, err := decodeCursor(cursor, "history", product)
+		last, err := requests.DecodeCursor(cursor, requests.CursorScope{Route: "history", Product: product})
 		if err != nil {
 			return page, err
 		}
@@ -262,7 +245,7 @@ func (s *PublicStore) History(ctx context.Context, product, cursor string, limit
 	if len(rows) > limit {
 		rows = rows[:limit]
 		last := rows[len(rows)-1]
-		page.NextCursor = encodeCursor(pageCursor{Route: "history", Product: product, Time: last.Observation.CollectedAt.UTC(), ID: last.Observation.ID})
+		page.NextCursor = requests.EncodeCursor(requests.CursorScope{Route: "history", Product: product}, requests.CursorPosition{Time: last.Observation.CollectedAt.UTC(), ID: last.Observation.ID})
 	}
 	for _, row := range rows {
 		page.Items = append(page.Items, HistoryEntry{ObservationID: row.Observation.ID, OfferID: row.Offer.ID.Hex(), Store: row.Source.Name, CollectedAt: row.Observation.CollectedAt.UTC(), Availability: row.Observation.Availability, Price: row.price()})
