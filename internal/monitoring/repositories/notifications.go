@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring"
@@ -112,6 +113,102 @@ func (s *Store) GetNotification(ctx context.Context, owner, id bson.ObjectID) (m
 	err := s.notifications.FindOne(ctx,
 		bson.M{"_id": id, "owner_id": owner, "status": models.NotificationStatusVisible}).Decode(&notification)
 	return notification, storageError(err)
+}
+
+// ProductTitles resolves the user-visible title for each product ID. The
+// display title wins; a missing display title falls back to the normalized
+// identity title. An absent or blank title is omitted from the result. A
+// storage error returns ErrUnavailable.
+func (s *Store) ProductTitles(ctx context.Context, productIDs []bson.ObjectID) (map[bson.ObjectID]string, error) {
+	titles := make(map[bson.ObjectID]string, len(productIDs))
+	if len(productIDs) == 0 {
+		return titles, nil
+	}
+	cursor, err := s.products.Find(ctx, bson.M{"_id": bson.M{"$in": productIDs}},
+		options.Find().SetProjection(bson.M{"display_title": 1, "title_normalized": 1}))
+	if err != nil {
+		return nil, monitoring.ErrUnavailable
+	}
+	var documents []struct {
+		ID           bson.ObjectID `bson:"_id"`
+		DisplayTitle string        `bson:"display_title"`
+		Title        string        `bson:"title_normalized"`
+	}
+	if err := cursor.All(ctx, &documents); err != nil {
+		return nil, monitoring.ErrUnavailable
+	}
+	for _, document := range documents {
+		title := document.DisplayTitle
+		if strings.TrimSpace(title) == "" {
+			title = document.Title
+		}
+		if strings.TrimSpace(title) != "" {
+			titles[document.ID] = title
+		}
+	}
+	return titles, nil
+}
+
+// StoreNames resolves the store name for each cause offer ID. The name comes
+// from the offer source, so the store can differ from the tied best offers. An
+// absent offer, an absent source, or a blank name is omitted from the result.
+// A storage error returns ErrUnavailable.
+func (s *Store) StoreNames(ctx context.Context, offerIDs []bson.ObjectID) (map[bson.ObjectID]string, error) {
+	names := make(map[bson.ObjectID]string, len(offerIDs))
+	if len(offerIDs) == 0 {
+		return names, nil
+	}
+	cursor, err := s.offers.Find(ctx, bson.M{"_id": bson.M{"$in": offerIDs}},
+		options.Find().SetProjection(bson.M{"source_id": 1}))
+	if err != nil {
+		return nil, monitoring.ErrUnavailable
+	}
+	var offers []struct {
+		ID       bson.ObjectID `bson:"_id"`
+		SourceID string        `bson:"source_id"`
+	}
+	if err := cursor.All(ctx, &offers); err != nil {
+		return nil, monitoring.ErrUnavailable
+	}
+	sourceIDs := make([]string, 0, len(offers))
+	seen := make(map[string]struct{}, len(offers))
+	for _, offer := range offers {
+		if offer.SourceID == "" {
+			continue
+		}
+		if _, ok := seen[offer.SourceID]; ok {
+			continue
+		}
+		seen[offer.SourceID] = struct{}{}
+		sourceIDs = append(sourceIDs, offer.SourceID)
+	}
+	if len(sourceIDs) == 0 {
+		return names, nil
+	}
+	sourceCursor, err := s.sources.Find(ctx, bson.M{"_id": bson.M{"$in": sourceIDs}},
+		options.Find().SetProjection(bson.M{"store_name": 1}))
+	if err != nil {
+		return nil, monitoring.ErrUnavailable
+	}
+	var sources []struct {
+		ID   string `bson:"_id"`
+		Name string `bson:"store_name"`
+	}
+	if err := sourceCursor.All(ctx, &sources); err != nil {
+		return nil, monitoring.ErrUnavailable
+	}
+	nameBySource := make(map[string]string, len(sources))
+	for _, source := range sources {
+		if strings.TrimSpace(source.Name) != "" {
+			nameBySource[source.ID] = source.Name
+		}
+	}
+	for _, offer := range offers {
+		if name, ok := nameBySource[offer.SourceID]; ok {
+			names[offer.ID] = name
+		}
+	}
+	return names, nil
 }
 
 // MarkNotificationRead sets read_at only when the record is still unread, so a

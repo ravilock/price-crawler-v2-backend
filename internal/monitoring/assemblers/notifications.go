@@ -1,6 +1,8 @@
 package assemblers
 
 import (
+	"strings"
+
 	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/models"
 	"github.com/ravilock/price-crawler-v2-backend/internal/monitoring/responses"
 )
@@ -23,7 +25,17 @@ func AssembleNotificationResponse(notification models.Notification) responses.No
 		BestPriceCents: notification.BestPriceCents, TargetPriceCents: notification.TargetPriceCents,
 		PreviousPriceCents: notification.PreviousPriceCents, OccurredAt: notification.OccurredAt.UTC(),
 		ReadAt: utcPointer(notification.ReadAt), CreatedAt: notification.CreatedAt.UTC(),
+		ProductTitle: optionalLabel(notification.ProductTitle), StoreName: optionalLabel(notification.StoreName),
 	}
+}
+
+// optionalLabel returns a pointer for a present label and nil for an absent or
+// blank one, so the response omits a missing label.
+func optionalLabel(value string) *string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return &value
 }
 
 func AssembleNotificationsResponse(notifications []models.Notification) []responses.Notification {

@@ -19,6 +19,7 @@ type Store struct {
 	rules         *mongo.Collection
 	notifications *mongo.Collection
 	offers        *mongo.Collection
+	sources       *mongo.Collection
 	audits        *AuditRepository
 }
 
@@ -30,6 +31,7 @@ func NewStore(db *mongo.Database) *Store {
 		rules:         db.Collection("alert_rules"),
 		notifications: db.Collection("alert_notifications"),
 		offers:        db.Collection("catalog_offers"),
+		sources:       db.Collection("catalog_sources"),
 		audits:        NewAuditRepository(db),
 	}
 }

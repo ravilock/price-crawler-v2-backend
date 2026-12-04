@@ -4436,6 +4436,9 @@
                 "productId": {
                     "type": "string"
                 },
+                "productTitle": {
+                    "type": "string"
+                },
                 "readAt": {
                     "type": "string"
                 },
@@ -4443,6 +4446,9 @@
                     "type": "string"
                 },
                 "ruleType": {
+                    "type": "string"
+                },
+                "storeName": {
                     "type": "string"
                 },
                 "targetPriceCents": {

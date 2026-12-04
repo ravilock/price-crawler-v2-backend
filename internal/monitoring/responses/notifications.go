@@ -18,6 +18,8 @@ type Notification struct {
 	OccurredAt         time.Time  `json:"occurredAt"`
 	ReadAt             *time.Time `json:"readAt"`
 	CreatedAt          time.Time  `json:"createdAt"`
+	ProductTitle       *string    `json:"productTitle,omitempty"`
+	StoreName          *string    `json:"storeName,omitempty"`
 }
 
 // NotificationList is one page of notifications. NextCursor is absent on the

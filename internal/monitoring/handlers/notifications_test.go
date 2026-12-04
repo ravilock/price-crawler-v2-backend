@@ -225,6 +225,51 @@ func TestNotificationListOmitsEmptyCursor(t *testing.T) {
 	require.JSONEq(t, `{"items":[`+f.notificationJSON()+`]}`, response.Body.String())
 }
 
+// TestNotificationResponsesIncludeLabels proves the list and detail responses
+// carry the available product title and store name.
+func TestNotificationResponsesIncludeLabels(t *testing.T) {
+	f := newNotificationFixture()
+	labelled := f.notification
+	labelled.ProductTitle = "Filamento PLA 1 kg"
+	labelled.StoreName = "Loja exemplo"
+	service := notificationServiceStub{
+		list: func(context.Context, bson.ObjectID, models.NotificationFilter) (models.NotificationPage, error) {
+			return models.NotificationPage{Items: []models.Notification{labelled}}, nil
+		},
+		get: func(context.Context, bson.ObjectID, bson.ObjectID) (models.Notification, error) {
+			return labelled, nil
+		},
+	}
+	expected := f.notificationJSONWithLabels("Filamento PLA 1 kg", "Loja exemplo")
+
+	list := f.request(service, "entrepreneur", http.MethodGet, f.listPath(), "")
+	require.Equal(t, http.StatusOK, list.Code)
+	require.JSONEq(t, `{"items":[`+expected+`]}`, list.Body.String())
+
+	detail := f.request(service, "entrepreneur", http.MethodGet, f.detailPath(), "")
+	require.Equal(t, http.StatusOK, detail.Code)
+	require.JSONEq(t, expected, detail.Body.String())
+}
+
+// TestNotificationResponsesOmitBlankLabels proves an absent or blank label is
+// left out of the JSON, so an older notification keeps its existing shape.
+func TestNotificationResponsesOmitBlankLabels(t *testing.T) {
+	f := newNotificationFixture()
+	blank := f.notification
+	blank.ProductTitle = "   "
+	service := notificationServiceStub{
+		get: func(context.Context, bson.ObjectID, bson.ObjectID) (models.Notification, error) {
+			return blank, nil
+		},
+	}
+
+	detail := f.request(service, "entrepreneur", http.MethodGet, f.detailPath(), "")
+
+	require.Equal(t, http.StatusOK, detail.Code)
+	require.JSONEq(t, f.notificationJSON(), detail.Body.String())
+	require.NotContains(t, detail.Body.String(), "productTitle")
+}
+
 func TestNotificationRoutesRequireEntrepreneur(t *testing.T) {
 	f := newNotificationFixture()
 	for _, role := range []string{"end_user", "manager", "admin"} {
@@ -277,6 +322,11 @@ func (f notificationFixture) notificationJSON() string {
 		`"causeOfferId":"` + n.CauseOfferID.Hex() + `","tiedOfferIds":["` + n.TiedOfferIDs[0].Hex() + `","` + n.TiedOfferIDs[1].Hex() + `"],` +
 		`"bestPriceCents":18990,"targetPriceCents":19990,"previousPriceCents":null,` +
 		`"occurredAt":"2026-12-03T12:05:00Z","readAt":null,"createdAt":"2026-12-03T12:05:00Z"}`
+}
+
+func (f notificationFixture) notificationJSONWithLabels(title, store string) string {
+	base := strings.TrimSuffix(f.notificationJSON(), "}")
+	return base + `,"productTitle":"` + title + `","storeName":"` + store + `"}`
 }
 
 func (f notificationFixture) request(service notificationServiceStub, role, method, path, body string) *httptest.ResponseRecorder {

@@ -141,6 +141,8 @@ func TestControlledStackEndToEndCollection(t *testing.T) {
 		ID            string     `json:"id"`
 		ObservationID string     `json:"observationId"`
 		ReadAt        *time.Time `json:"readAt"`
+		ProductTitle  string     `json:"productTitle"`
+		StoreName     string     `json:"storeName"`
 	} {
 		t.Helper()
 		code, _, raw, requestErr := monitoringRequest(t.Context(), kc.client, base, ownerToken, http.MethodGet, "/notifications", "")
@@ -151,6 +153,8 @@ func TestControlledStackEndToEndCollection(t *testing.T) {
 				ID            string     `json:"id"`
 				ObservationID string     `json:"observationId"`
 				ReadAt        *time.Time `json:"readAt"`
+				ProductTitle  string     `json:"productTitle"`
+				StoreName     string     `json:"storeName"`
 			} `json:"items"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &response))
@@ -162,7 +166,19 @@ func TestControlledStackEndToEndCollection(t *testing.T) {
 	// direct-publication notification as read, then read it again.
 	directNotifications := readNotifications()
 	require.Len(t, directNotifications, 1)
+	// The alert names the product and the store of the triggering offer.
+	require.Equal(t, "controlled offer", directNotifications[0].ProductTitle)
+	require.Equal(t, "Controlled", directNotifications[0].StoreName)
 	notificationPath := "/notifications/" + directNotifications[0].ID
+
+	// A second entrepreneur cannot read the first owner's notification.
+	stranger := kc.provisionUser(t)
+	roles.assignOnly(t, stranger, "entrepreneur")
+	strangerToken := kc.signIn(t, stranger)
+	strangerStatus, _, _, strangerErr := monitoringRequest(t.Context(), kc.client, base, strangerToken, http.MethodGet, notificationPath, "")
+	require.NoError(t, strangerErr)
+	require.Equal(t, http.StatusNotFound, strangerStatus, "a foreign owner cannot read the notification")
+
 	status, _, payload, err = monitoringRequest(t.Context(), kc.client, base, ownerToken, http.MethodPatch, notificationPath+"/read", "")
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, status, string(payload))

@@ -144,6 +144,88 @@ func TestMarkManyReadOnlyOwnUnread(t *testing.T) {
 	require.Equal(t, int64(0), markedAll)
 }
 
+// TestNotificationLabelLookups proves the product title and the store name
+// resolve from the saved records. The display title wins, a missing display
+// title falls back to the normalized title, the store goes through the cause
+// offer, and an absent reference is omitted.
+func TestNotificationLabelLookups(t *testing.T) {
+	t.Parallel()
+	app, admin := monitoringTestDatabases(t)
+	store := NewStore(app)
+	displayProduct, fallbackProduct := bson.NewObjectID(), bson.NewObjectID()
+	linkedOffer, danglingOffer := bson.NewObjectID(), bson.NewObjectID()
+	sourceID := "notification-label-" + bson.NewObjectID().Hex()
+	now := time.Now().UTC()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = admin.Collection("product_identities").DeleteMany(ctx, bson.M{"_id": bson.M{"$in": bson.A{displayProduct, fallbackProduct}}})
+		_, _ = admin.Collection("catalog_offers").DeleteMany(ctx, bson.M{"_id": bson.M{"$in": bson.A{linkedOffer, danglingOffer}}})
+		_, _ = admin.Collection("catalog_sources").DeleteOne(ctx, bson.M{"_id": sourceID})
+	})
+
+	_, err := admin.Collection("catalog_sources").InsertOne(t.Context(), bson.M{
+		"_id": sourceID, "scope": "test", "host": "label.test", "store_name": "Loja exemplo",
+		"category": "test", "allowed_paths": bson.A{"/"}, "allowed_query_parameters": bson.A{},
+		"sample_urls": bson.A{"https://label.test/1"}, "data_use": "test", "retention_days": int32(30),
+		"block_policy": "stop", "active": true, "minimum_interval_seconds": int32(10),
+		"active_offer_limit": int32(100), "redirect_hosts": bson.A{}, "adapter_version": "test",
+		"approval_id": "label-approval",
+	})
+	require.NoError(t, err)
+	_, err = admin.Collection("product_identities").InsertOne(t.Context(), bson.M{
+		"_id": displayProduct, "title_normalized": "normalized title", "display_title": "Filamento PLA 1 kg",
+		"variant": bson.M{"description": "blue"}, "packaging": bson.M{"description": "single", "unit_count": int32(1)},
+		"created_at": now, "updated_at": now,
+	})
+	require.NoError(t, err)
+	_, err = admin.Collection("product_identities").InsertOne(t.Context(), bson.M{
+		"_id": fallbackProduct, "title_normalized": "fallback title",
+		"variant": bson.M{"description": "blue"}, "packaging": bson.M{"description": "single", "unit_count": int32(1)},
+		"created_at": now, "updated_at": now,
+	})
+	require.NoError(t, err)
+	_, err = admin.Collection("catalog_offers").InsertOne(t.Context(), bson.M{
+		"_id": linkedOffer, "source_id": sourceID, "normalized_url": "https://label.test/1",
+		"active": true, "created_at": now, "updated_at": now,
+	})
+	require.NoError(t, err)
+	_, err = admin.Collection("catalog_offers").InsertOne(t.Context(), bson.M{
+		"_id": danglingOffer, "source_id": "missing-source-" + bson.NewObjectID().Hex(),
+		"normalized_url": "https://label.test/2", "active": true, "created_at": now, "updated_at": now,
+	})
+	require.NoError(t, err)
+
+	titles, err := store.ProductTitles(t.Context(), []bson.ObjectID{displayProduct, fallbackProduct, bson.NewObjectID()})
+	require.NoError(t, err)
+	require.Equal(t, "Filamento PLA 1 kg", titles[displayProduct])
+	require.Equal(t, "fallback title", titles[fallbackProduct])
+
+	names, err := store.StoreNames(t.Context(), []bson.ObjectID{linkedOffer, danglingOffer, bson.NewObjectID()})
+	require.NoError(t, err)
+	require.Equal(t, "Loja exemplo", names[linkedOffer])
+	require.NotContains(t, names, danglingOffer)
+}
+
+// TestMarkReadSurvivesStoreRestart proves a read state persists across a new
+// store instance, which stands in for a process restart.
+func TestMarkReadSurvivesStoreRestart(t *testing.T) {
+	t.Parallel()
+	app, admin := monitoringTestDatabases(t)
+	owner := bson.NewObjectID()
+	base := time.Now().UTC().Truncate(time.Millisecond)
+	readAt := base.Add(time.Minute)
+	t.Cleanup(func() { cleanupNotifications(admin, owner) })
+
+	saved := seedNotification(t, app, notification(owner, base, nil))
+	_, err := NewStore(app).MarkNotificationRead(t.Context(), owner, saved.ID, readAt)
+	require.NoError(t, err)
+
+	restarted, err := NewStore(app).GetNotification(t.Context(), owner, saved.ID)
+	require.NoError(t, err)
+	require.NotNil(t, restarted.ReadAt)
+	require.Equal(t, readAt, restarted.ReadAt.UTC())
+}
+
 // TestNotificationReadDoesNotChangeRuleState proves a read changes no rule,
 // price, or record identity (FR-007).
 func TestNotificationReadDoesNotChangeRuleState(t *testing.T) {

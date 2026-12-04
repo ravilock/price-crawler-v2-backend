@@ -31,6 +31,11 @@ type Notification struct {
 	OccurredAt         time.Time          `bson:"occurred_at"`
 	ReadAt             *time.Time         `bson:"read_at,omitempty"`
 	CreatedAt          time.Time          `bson:"created_at"`
+	// ProductTitle and StoreName are response-only labels. The service resolves
+	// them after the owner and visibility filters, so they are not stored on the
+	// notification document.
+	ProductTitle string `bson:"-"`
+	StoreName    string `bson:"-"`
 }
 
 // NotificationFilter is one notification list request. Cursor is the opaque

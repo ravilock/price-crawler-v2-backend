@@ -233,6 +233,100 @@ func TestLiveMonitorings(t *testing.T) {
 	require.True(t, recreated.Active)
 }
 
+// TestLiveNotificationLabels proves the live notification list and detail give
+// the product title and the store name from the cause offer. A second
+// entrepreneur cannot read the first owner's notification.
+func TestLiveNotificationLabels(t *testing.T) {
+	kc := newKeycloakFixture(t)
+	apiBase := loopbackURL(t, "API_URL").JoinPath("api", "v1").String()
+	db := catalogAdmin(t)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	productID, offerID := bson.NewObjectID(), bson.NewObjectID()
+	sourceID := "notification-label-" + bson.NewObjectID().Hex()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Collection("catalog_offers").DeleteOne(ctx, bson.M{"_id": offerID})
+		_, _ = db.Collection("product_identities").DeleteOne(ctx, bson.M{"_id": productID})
+		_, _ = db.Collection("catalog_sources").DeleteOne(ctx, bson.M{"_id": sourceID})
+	})
+
+	_, err := db.Collection("catalog_sources").InsertOne(t.Context(), bson.M{
+		"_id": sourceID, "scope": "test", "host": "notification.test", "store_name": "Loja exemplo",
+		"category": "test", "allowed_paths": bson.A{"/"}, "allowed_query_parameters": bson.A{},
+		"sample_urls": bson.A{"https://notification.test/1"}, "data_use": "test", "retention_days": int32(30),
+		"block_policy": "stop", "active": true, "minimum_interval_seconds": int32(10),
+		"active_offer_limit": int32(100), "redirect_hosts": bson.A{}, "adapter_version": "test",
+		"approval_id": "notification-approval",
+	})
+	require.NoError(t, err)
+	_, err = db.Collection("product_identities").InsertOne(t.Context(), bson.M{
+		"_id": productID, "title_normalized": "normalized title", "display_title": "Filamento PLA 1 kg",
+		"variant": bson.M{"description": "blue"}, "packaging": bson.M{"description": "single", "unit_count": int32(1)},
+		"created_at": now, "updated_at": now,
+	})
+	require.NoError(t, err)
+	_, err = db.Collection("catalog_offers").InsertOne(t.Context(), bson.M{
+		"_id": offerID, "source_id": sourceID, "normalized_url": "https://notification.test/1",
+		"active": true, "created_at": now, "updated_at": now,
+	})
+	require.NoError(t, err)
+
+	roles := kc.appRoles(t)
+	owner := kc.provisionUser(t)
+	roles.assignOnly(t, owner, "entrepreneur")
+	ownerToken := kc.signIn(t, owner)
+	profile, err := requestProfile(t.Context(), kc.client, apiBase+"/me", ownerToken)
+	require.NoError(t, err)
+	ownerID, err := bson.ObjectIDFromHex(profile.ID)
+	require.NoError(t, err)
+
+	notificationID := bson.NewObjectID()
+	_, err = db.Collection("alert_notifications").InsertOne(t.Context(), bson.M{
+		"_id": notificationID, "rule_id": bson.NewObjectID(), "monitoring_id": bson.NewObjectID(),
+		"owner_id": ownerID, "product_id": productID, "rule_type": "target_price",
+		"event_key": "live:" + notificationID.Hex(), "status": "visible",
+		"cause_offer_id": offerID, "tied_offer_ids": bson.A{offerID},
+		"best_price_cents": int64(10000), "occurred_at": now, "created_at": now,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.Collection("alert_notifications").DeleteOne(context.Background(), bson.M{"_id": notificationID})
+	})
+
+	detailPath := "/notifications/" + notificationID.Hex()
+	var detail struct {
+		ProductTitle string `json:"productTitle"`
+		StoreName    string `json:"storeName"`
+	}
+	status, _, raw, err := monitoringRequest(t.Context(), kc.client, apiBase, ownerToken, http.MethodGet, detailPath, "")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	require.NoError(t, json.Unmarshal(raw, &detail))
+	require.Equal(t, "Filamento PLA 1 kg", detail.ProductTitle)
+	require.Equal(t, "Loja exemplo", detail.StoreName)
+
+	status, _, raw, err = monitoringRequest(t.Context(), kc.client, apiBase, ownerToken, http.MethodGet, "/notifications", "")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var list struct {
+		Items []struct {
+			ProductTitle string `json:"productTitle"`
+			StoreName    string `json:"storeName"`
+		} `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &list))
+	require.Len(t, list.Items, 1)
+	require.Equal(t, "Filamento PLA 1 kg", list.Items[0].ProductTitle)
+	require.Equal(t, "Loja exemplo", list.Items[0].StoreName)
+
+	stranger := kc.provisionUser(t)
+	roles.assignOnly(t, stranger, "entrepreneur")
+	strangerToken := kc.signIn(t, stranger)
+	status, _, _, err = monitoringRequest(t.Context(), kc.client, apiBase, strangerToken, http.MethodGet, detailPath, "")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNotFound, status, "a foreign owner cannot read the notification")
+}
+
 func monitoringDatabase(t *testing.T) *mongo.Database {
 	t.Helper()
 	client, err := mongo.Connect(options.Client().ApplyURI(requiredSetting(t, "MONGO_URI")).SetTimeout(5 * time.Second))
