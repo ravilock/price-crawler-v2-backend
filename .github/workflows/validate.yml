@@ -25,8 +25,8 @@ jobs:
       - name: Vet and build
         run: |
           go vet ./...
-          go vet -tags=integration ./tests/integration
-          go vet -tags=integration,e2e ./tests/integration
+          go vet -tags=integration ./...
+          go vet -tags=integration,e2e ./...
           go build ./cmd/api ./cmd/worker
       - name: Install validation tools
         run: |
