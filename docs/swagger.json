@@ -9,12 +9,42 @@
     "paths": {
         "/api/v1/catalog/products": {
             "get": {
-                "description": "Returns products with published history, ordered by normalized title and ID.\nAnonymous access does not use a profile lookup or Keycloak.",
+                "description": "Returns products with published history. Search matches the title, brand, or model and a full GTIN.\nFilters by brand, store, and availability. Use sort=best_price for ascending best price with no price last.\nAnonymous access does not use a profile lookup or Keycloak.",
                 "produces": [
                     "application/json"
                 ],
                 "summary": "List public catalog products",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Case- and accent-insensitive title, brand, model, or full GTIN",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact normalized brand",
+                        "name": "brand",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Store ID from /catalog/stores",
+                        "name": "store",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "available, unavailable, or unknown",
+                        "name": "availability",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "title (default) or best_price",
+                        "name": "sort",
+                        "in": "query"
+                    },
                     {
                         "type": "string",
                         "description": "Opaque cursor from the previous page",
@@ -97,7 +127,7 @@
         },
         "/api/v1/catalog/products/{productId}/history": {
             "get": {
-                "description": "Returns published entries in descending order by original collection time and observation ID.\nAnonymous access does not use a profile lookup or Keycloak.",
+                "description": "Returns published entries in descending order by original collection time and observation ID.\nFilters by offer, period, store, and availability. From is inclusive and To is exclusive.\nAnonymous access does not use a profile lookup or Keycloak.",
                 "produces": [
                     "application/json"
                 ],
@@ -109,6 +139,36 @@
                         "name": "productId",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Offer ObjectId hex string",
+                        "name": "offerId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive RFC 3339 collection time",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive RFC 3339 collection time",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Store ID from /catalog/stores",
+                        "name": "store",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "available, unavailable, or unknown",
+                        "name": "availability",
+                        "in": "query"
                     },
                     {
                         "type": "string",
@@ -139,6 +199,50 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.catalogErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/catalog/stores": {
+            "get": {
+                "description": "Returns stores with public offer history, sorted by name and then ID.\nAnonymous access does not use a profile lookup or Keycloak.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "List public stores",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Opaque cursor from the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Page size from 1 to 100",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.StorePage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/handlers.catalogErrorResponse"
                         }
@@ -3191,6 +3295,41 @@
         }
     },
     "definitions": {
+        "catalog.CatalogProduct": {
+            "type": "object",
+            "properties": {
+                "bestPrice": {
+                    "$ref": "#/definitions/catalog.Price"
+                },
+                "brand": {
+                    "type": "string"
+                },
+                "eligibleOfferCount": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "image": {
+                    "$ref": "#/definitions/catalog.ProductImage"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "offerCount": {
+                    "type": "integer"
+                },
+                "packaging": {
+                    "$ref": "#/definitions/catalog.Packaging"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "variant": {
+                    "$ref": "#/definitions/catalog.Variant"
+                }
+            }
+        },
         "catalog.CollectionJobView": {
             "type": "object",
             "properties": {
@@ -3345,6 +3484,9 @@
                     "$ref": "#/definitions/catalog.Price"
                 },
                 "store": {
+                    "type": "string"
+                },
+                "storeId": {
                     "type": "string"
                 }
             }
@@ -3644,7 +3786,7 @@
                 "items": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/catalog.Product"
+                        "$ref": "#/definitions/catalog.CatalogProduct"
                     }
                 },
                 "nextCursor": {
@@ -3722,6 +3864,31 @@
                     }
                 },
                 "nextCursor": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.StorePage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.StoreSummary"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.StoreSummary": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
                     "type": "string"
                 }
             }

@@ -17,7 +17,7 @@ import (
 
 func TestPublicListPassesPagingToService(t *testing.T) {
 	service := handlers.NewMockPublicCatalog(t)
-	service.EXPECT().ListProducts(mock.Anything, "", 2).Return(catalog.ProductPage{Items: []catalog.Product{}}, nil).Once()
+	service.EXPECT().ListProducts(mock.Anything, catalog.CatalogQuery{Limit: 2}).Return(catalog.ProductPage{Items: []catalog.CatalogProduct{}}, nil).Once()
 	server := httpapi.New(func(context.Context) error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	httpapi.RegisterPublicCatalog(server, service)
 	recorder := httptest.NewRecorder()

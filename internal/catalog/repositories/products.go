@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/requests"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -15,7 +17,27 @@ import (
 
 func (s *PublicStore) InsertProduct(ctx context.Context, doc ProductRecord) error {
 	now := time.Now().UTC()
-	data := bson.M{"_id": doc.ID, "title_normalized": doc.Title, "variant": doc.Variant, "packaging": doc.Packaging, "created_at": now, "updated_at": now}
+	displayTitle := doc.DisplayTitle
+	if displayTitle == "" {
+		displayTitle = doc.Title
+	}
+	displayVariant := doc.DisplayVariant
+	if displayVariant == "" {
+		displayVariant = doc.Variant.Description
+	}
+	displayPackaging := doc.DisplayPackaging
+	if displayPackaging == "" {
+		displayPackaging = doc.Packaging.Description
+	}
+	search := doc.Search
+	if search == (models.SearchKeys{}) {
+		search = catalog.ProductSearchKeys(displayTitle, doc.Brand, doc.Model)
+	}
+	data := bson.M{
+		"_id": doc.ID, "title_normalized": doc.Title, "variant": doc.Variant, "packaging": doc.Packaging,
+		"display_title": displayTitle, "display_variant": displayVariant, "display_packaging": displayPackaging,
+		"search": search, "created_at": now, "updated_at": now,
+	}
 	if doc.Brand != "" {
 		data["brand"] = doc.Brand
 	}

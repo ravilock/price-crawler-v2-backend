@@ -25,6 +25,7 @@ func RegisterPublicCatalogHandler(server *echo.Echo, handler *handlers.PublicHan
 		return func(c *echo.Context) error { c.Response().Header().Set("Cache-Control", "no-store"); return next(c) }
 	})
 	group.GET("/products", handler.ListProducts)
+	group.GET("/stores", handler.ListStores)
 	group.GET("/products/:id", handler.Compare)
 	group.GET("/products/:id/history", handler.History)
 }

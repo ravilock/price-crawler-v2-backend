@@ -81,9 +81,9 @@ func (_c *MockPublicCatalog_Compare_Call) RunAndReturn(run func(context.Context,
 	return _c
 }
 
-// History provides a mock function with given fields: _a0, _a1, _a2, _a3
-func (_m *MockPublicCatalog) History(_a0 context.Context, _a1 string, _a2 string, _a3 int) (catalog.HistoryPage, error) {
-	ret := _m.Called(_a0, _a1, _a2, _a3)
+// History provides a mock function with given fields: _a0, _a1, _a2
+func (_m *MockPublicCatalog) History(_a0 context.Context, _a1 string, _a2 catalog.HistoryQuery) (catalog.HistoryPage, error) {
+	ret := _m.Called(_a0, _a1, _a2)
 
 	if len(ret) == 0 {
 		panic("no return value specified for History")
@@ -91,17 +91,17 @@ func (_m *MockPublicCatalog) History(_a0 context.Context, _a1 string, _a2 string
 
 	var r0 catalog.HistoryPage
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, string, int) (catalog.HistoryPage, error)); ok {
-		return rf(_a0, _a1, _a2, _a3)
+	if rf, ok := ret.Get(0).(func(context.Context, string, catalog.HistoryQuery) (catalog.HistoryPage, error)); ok {
+		return rf(_a0, _a1, _a2)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, string, int) catalog.HistoryPage); ok {
-		r0 = rf(_a0, _a1, _a2, _a3)
+	if rf, ok := ret.Get(0).(func(context.Context, string, catalog.HistoryQuery) catalog.HistoryPage); ok {
+		r0 = rf(_a0, _a1, _a2)
 	} else {
 		r0 = ret.Get(0).(catalog.HistoryPage)
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string, string, int) error); ok {
-		r1 = rf(_a0, _a1, _a2, _a3)
+	if rf, ok := ret.Get(1).(func(context.Context, string, catalog.HistoryQuery) error); ok {
+		r1 = rf(_a0, _a1, _a2)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -117,15 +117,14 @@ type MockPublicCatalog_History_Call struct {
 // History is a helper method to define mock.On call
 //   - _a0 context.Context
 //   - _a1 string
-//   - _a2 string
-//   - _a3 int
-func (_e *MockPublicCatalog_Expecter) History(_a0 interface{}, _a1 interface{}, _a2 interface{}, _a3 interface{}) *MockPublicCatalog_History_Call {
-	return &MockPublicCatalog_History_Call{Call: _e.mock.On("History", _a0, _a1, _a2, _a3)}
+//   - _a2 catalog.HistoryQuery
+func (_e *MockPublicCatalog_Expecter) History(_a0 interface{}, _a1 interface{}, _a2 interface{}) *MockPublicCatalog_History_Call {
+	return &MockPublicCatalog_History_Call{Call: _e.mock.On("History", _a0, _a1, _a2)}
 }
 
-func (_c *MockPublicCatalog_History_Call) Run(run func(_a0 context.Context, _a1 string, _a2 string, _a3 int)) *MockPublicCatalog_History_Call {
+func (_c *MockPublicCatalog_History_Call) Run(run func(_a0 context.Context, _a1 string, _a2 catalog.HistoryQuery)) *MockPublicCatalog_History_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(string), args[2].(string), args[3].(int))
+		run(args[0].(context.Context), args[1].(string), args[2].(catalog.HistoryQuery))
 	})
 	return _c
 }
@@ -135,14 +134,14 @@ func (_c *MockPublicCatalog_History_Call) Return(_a0 catalog.HistoryPage, _a1 er
 	return _c
 }
 
-func (_c *MockPublicCatalog_History_Call) RunAndReturn(run func(context.Context, string, string, int) (catalog.HistoryPage, error)) *MockPublicCatalog_History_Call {
+func (_c *MockPublicCatalog_History_Call) RunAndReturn(run func(context.Context, string, catalog.HistoryQuery) (catalog.HistoryPage, error)) *MockPublicCatalog_History_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
-// ListProducts provides a mock function with given fields: _a0, _a1, _a2
-func (_m *MockPublicCatalog) ListProducts(_a0 context.Context, _a1 string, _a2 int) (catalog.ProductPage, error) {
-	ret := _m.Called(_a0, _a1, _a2)
+// ListProducts provides a mock function with given fields: _a0, _a1
+func (_m *MockPublicCatalog) ListProducts(_a0 context.Context, _a1 catalog.CatalogQuery) (catalog.ProductPage, error) {
+	ret := _m.Called(_a0, _a1)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListProducts")
@@ -150,17 +149,17 @@ func (_m *MockPublicCatalog) ListProducts(_a0 context.Context, _a1 string, _a2 i
 
 	var r0 catalog.ProductPage
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, int) (catalog.ProductPage, error)); ok {
-		return rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(0).(func(context.Context, catalog.CatalogQuery) (catalog.ProductPage, error)); ok {
+		return rf(_a0, _a1)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, int) catalog.ProductPage); ok {
-		r0 = rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(0).(func(context.Context, catalog.CatalogQuery) catalog.ProductPage); ok {
+		r0 = rf(_a0, _a1)
 	} else {
 		r0 = ret.Get(0).(catalog.ProductPage)
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string, int) error); ok {
-		r1 = rf(_a0, _a1, _a2)
+	if rf, ok := ret.Get(1).(func(context.Context, catalog.CatalogQuery) error); ok {
+		r1 = rf(_a0, _a1)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -175,15 +174,14 @@ type MockPublicCatalog_ListProducts_Call struct {
 
 // ListProducts is a helper method to define mock.On call
 //   - _a0 context.Context
-//   - _a1 string
-//   - _a2 int
-func (_e *MockPublicCatalog_Expecter) ListProducts(_a0 interface{}, _a1 interface{}, _a2 interface{}) *MockPublicCatalog_ListProducts_Call {
-	return &MockPublicCatalog_ListProducts_Call{Call: _e.mock.On("ListProducts", _a0, _a1, _a2)}
+//   - _a1 catalog.CatalogQuery
+func (_e *MockPublicCatalog_Expecter) ListProducts(_a0 interface{}, _a1 interface{}) *MockPublicCatalog_ListProducts_Call {
+	return &MockPublicCatalog_ListProducts_Call{Call: _e.mock.On("ListProducts", _a0, _a1)}
 }
 
-func (_c *MockPublicCatalog_ListProducts_Call) Run(run func(_a0 context.Context, _a1 string, _a2 int)) *MockPublicCatalog_ListProducts_Call {
+func (_c *MockPublicCatalog_ListProducts_Call) Run(run func(_a0 context.Context, _a1 catalog.CatalogQuery)) *MockPublicCatalog_ListProducts_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(string), args[2].(int))
+		run(args[0].(context.Context), args[1].(catalog.CatalogQuery))
 	})
 	return _c
 }
@@ -193,7 +191,64 @@ func (_c *MockPublicCatalog_ListProducts_Call) Return(_a0 catalog.ProductPage, _
 	return _c
 }
 
-func (_c *MockPublicCatalog_ListProducts_Call) RunAndReturn(run func(context.Context, string, int) (catalog.ProductPage, error)) *MockPublicCatalog_ListProducts_Call {
+func (_c *MockPublicCatalog_ListProducts_Call) RunAndReturn(run func(context.Context, catalog.CatalogQuery) (catalog.ProductPage, error)) *MockPublicCatalog_ListProducts_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListStores provides a mock function with given fields: _a0, _a1
+func (_m *MockPublicCatalog) ListStores(_a0 context.Context, _a1 catalog.StoreQuery) (catalog.StorePage, error) {
+	ret := _m.Called(_a0, _a1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListStores")
+	}
+
+	var r0 catalog.StorePage
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, catalog.StoreQuery) (catalog.StorePage, error)); ok {
+		return rf(_a0, _a1)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, catalog.StoreQuery) catalog.StorePage); ok {
+		r0 = rf(_a0, _a1)
+	} else {
+		r0 = ret.Get(0).(catalog.StorePage)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, catalog.StoreQuery) error); ok {
+		r1 = rf(_a0, _a1)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockPublicCatalog_ListStores_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListStores'
+type MockPublicCatalog_ListStores_Call struct {
+	*mock.Call
+}
+
+// ListStores is a helper method to define mock.On call
+//   - _a0 context.Context
+//   - _a1 catalog.StoreQuery
+func (_e *MockPublicCatalog_Expecter) ListStores(_a0 interface{}, _a1 interface{}) *MockPublicCatalog_ListStores_Call {
+	return &MockPublicCatalog_ListStores_Call{Call: _e.mock.On("ListStores", _a0, _a1)}
+}
+
+func (_c *MockPublicCatalog_ListStores_Call) Run(run func(_a0 context.Context, _a1 catalog.StoreQuery)) *MockPublicCatalog_ListStores_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(catalog.StoreQuery))
+	})
+	return _c
+}
+
+func (_c *MockPublicCatalog_ListStores_Call) Return(_a0 catalog.StorePage, _a1 error) *MockPublicCatalog_ListStores_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockPublicCatalog_ListStores_Call) RunAndReturn(run func(context.Context, catalog.StoreQuery) (catalog.StorePage, error)) *MockPublicCatalog_ListStores_Call {
 	_c.Call.Return(run)
 	return _c
 }

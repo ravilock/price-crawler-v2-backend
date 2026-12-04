@@ -15,14 +15,53 @@ type Packaging struct {
 	UnitCount   int32  `json:"unitCount" bson:"unit_count"`
 }
 
+// SearchKeys holds the folded keys that a literal catalog search matches.
+// Each key removes case and accent differences from the user-visible text.
+type SearchKeys struct {
+	Title string `bson:"title,omitempty"`
+	Brand string `bson:"brand,omitempty"`
+	Model string `bson:"model,omitempty"`
+}
+
 type ProductRecord struct {
-	ID        bson.ObjectID `bson:"_id"`
-	Title     string        `bson:"title_normalized"`
-	Brand     string        `bson:"brand"`
-	Model     string        `bson:"model"`
-	GTIN      string        `bson:"gtin"`
-	Variant   Variant       `bson:"variant"`
-	Packaging Packaging     `bson:"packaging"`
+	ID               bson.ObjectID `bson:"_id"`
+	Title            string        `bson:"title_normalized"`
+	Brand            string        `bson:"brand"`
+	Model            string        `bson:"model"`
+	GTIN             string        `bson:"gtin"`
+	Variant          Variant       `bson:"variant"`
+	Packaging        Packaging     `bson:"packaging"`
+	DisplayTitle     string        `bson:"display_title,omitempty"`
+	DisplayVariant   string        `bson:"display_variant,omitempty"`
+	DisplayPackaging string        `bson:"display_packaging,omitempty"`
+	Search           SearchKeys    `bson:"search,omitempty"`
+}
+
+// DisplayTitleValue returns the user-visible title. A missing display value
+// falls back to the normalized identity value.
+func (p ProductRecord) DisplayTitleValue() string {
+	if p.DisplayTitle != "" {
+		return p.DisplayTitle
+	}
+	return p.Title
+}
+
+// DisplayVariantValue returns the user-visible variant description. A missing
+// display value falls back to the identity value.
+func (p ProductRecord) DisplayVariantValue() string {
+	if p.DisplayVariant != "" {
+		return p.DisplayVariant
+	}
+	return p.Variant.Description
+}
+
+// DisplayPackagingValue returns the user-visible packaging description. A
+// missing display value falls back to the identity value.
+func (p ProductRecord) DisplayPackagingValue() string {
+	if p.DisplayPackaging != "" {
+		return p.DisplayPackaging
+	}
+	return p.Packaging.Description
 }
 
 type LinkRecord struct {

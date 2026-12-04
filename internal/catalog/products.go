@@ -3,10 +3,19 @@ package catalog
 import (
 	"errors"
 	"strings"
+
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
 )
 
 var ErrProductConflict = errors.New("product conflict")
 var ErrDuplicateProduct = errors.New("duplicate product")
+
+// Generated display defaults for the identity values that the collector uses
+// when the source omits a variant or package description.
+const (
+	DefaultVariantDisplay   = "Padrão"
+	DefaultPackagingDisplay = "Uma unidade"
+)
 
 type ProductInput struct {
 	Title     string    `json:"title"`
@@ -30,6 +39,12 @@ type OperatorProductPage struct {
 }
 
 func NormalizeText(value string) string { return normalizeText(value) }
+
+// ProductSearchKeys builds the folded search keys for a product. The keys use
+// the user-visible text, so a query matches accents and case in the same way.
+func ProductSearchKeys(title, brand, model string) models.SearchKeys {
+	return models.SearchKeys{Title: FoldText(title), Brand: FoldText(brand), Model: FoldText(model)}
+}
 
 func ValidGTIN(value string) bool { return validGTIN(value) }
 

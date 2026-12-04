@@ -73,17 +73,24 @@ type CursorPosition struct {
 	Title string
 	ID    string
 	Time  time.Time
+	// Price is the numeric sort price for a best-price page. It is nil for the
+	// default title order.
+	Price *int64
+	// AsOf is the evaluation time carried by the cursor. A continuation reuses
+	// it so freshness stays fixed across pages.
+	AsOf time.Time
 }
 
 // cursorToken is the on-the-wire cursor form. The tags keep the initial cursor
-// format readable: route, product, title, ID, and time. The filter, sort, and
-// evaluation-time fields extend that format for the new query reads.
+// format readable: route, product, title, ID, and time. The filter, sort,
+// evaluation-time, and price fields extend that format for the new query reads.
 type cursorToken struct {
 	Route   string    `json:"r"`
 	Product string    `json:"p,omitempty"`
 	Title   string    `json:"t,omitempty"`
 	ID      string    `json:"i"`
 	Time    time.Time `json:"d"`
+	Price   *int64    `json:"pr,omitempty"`
 	Filters string    `json:"f,omitempty"`
 	Sort    string    `json:"s,omitempty"`
 	AsOf    time.Time `json:"a"`
@@ -97,16 +104,18 @@ var observationIDValue = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4
 func EncodeCursor(scope CursorScope, position CursorPosition) *string {
 	data, _ := json.Marshal(cursorToken{
 		Route: scope.Route, Product: scope.Product, Filters: scope.Filters, Sort: scope.Sort, AsOf: scope.AsOf,
-		Title: position.Title, ID: position.ID, Time: position.Time,
+		Title: position.Title, ID: position.ID, Time: position.Time, Price: position.Price,
 	})
 	encoded := base64.RawURLEncoding.EncodeToString(data)
 	return &encoded
 }
 
 // DecodeCursor parses an opaque token and checks it against the expected
-// scope. A token from a different route, product, filter set, sort order, or
-// evaluation time returns catalog.ErrInvalidInput. A legacy token without the
-// new fields stays valid for an unchanged default query.
+// scope. A token from a different route, product, filter set, or sort order
+// returns catalog.ErrInvalidInput. The expected AsOf pins the evaluation time;
+// a zero expected AsOf accepts the token time, so a continuation keeps the
+// time from its first page. A legacy token without the new fields stays valid
+// for an unchanged default query.
 func DecodeCursor(value string, expected CursorScope) (CursorPosition, error) {
 	var token cursorToken
 	data, err := base64.RawURLEncoding.DecodeString(value)
@@ -116,13 +125,16 @@ func DecodeCursor(value string, expected CursorScope) (CursorPosition, error) {
 	if token.Route != expected.Route || token.Product != expected.Product {
 		return CursorPosition{}, catalog.ErrInvalidInput
 	}
-	if token.Filters != expected.Filters || token.Sort != expected.Sort || !token.AsOf.Equal(expected.AsOf) {
+	if token.Filters != expected.Filters || token.Sort != expected.Sort {
+		return CursorPosition{}, catalog.ErrInvalidInput
+	}
+	if !expected.AsOf.IsZero() && !token.AsOf.Equal(expected.AsOf) {
 		return CursorPosition{}, catalog.ErrInvalidInput
 	}
 	if !validCursorID(token.Route, token.ID, token.Time) || (needsTitle(token.Route) && token.Title == "") {
 		return CursorPosition{}, catalog.ErrInvalidInput
 	}
-	return CursorPosition{Title: token.Title, ID: token.ID, Time: token.Time}, nil
+	return CursorPosition{Title: token.Title, ID: token.ID, Time: token.Time, Price: token.Price, AsOf: token.AsOf}, nil
 }
 
 // CanonicalFilters returns a stable representation of the query filters. It
@@ -149,7 +161,12 @@ func NormalizeSort(value string) string {
 }
 
 func needsTitle(route string) bool {
-	return route == "products" || route == "operator_products"
+	switch route {
+	case "products", "operator_products", "catalog_products", "catalog_stores":
+		return true
+	default:
+		return false
+	}
 }
 
 func validCursorID(route, id string, at time.Time) bool {

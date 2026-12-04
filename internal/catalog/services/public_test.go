@@ -18,16 +18,51 @@ type publicRepositoryStub struct {
 	err  error
 }
 
-func (s publicRepositoryStub) ListProducts(context.Context, string, int) (catalog.ProductPage, error) {
+func (s publicRepositoryStub) ListProducts(context.Context, catalog.CatalogQuery) (catalog.ProductPage, error) {
 	return catalog.ProductPage{}, s.err
 }
 
-func (s publicRepositoryStub) History(context.Context, string, string, int) (catalog.HistoryPage, error) {
+func (s publicRepositoryStub) ListStores(context.Context, catalog.StoreQuery) (catalog.StorePage, error) {
+	return catalog.StorePage{}, s.err
+}
+
+func (s publicRepositoryStub) History(context.Context, string, catalog.HistoryQuery) (catalog.HistoryPage, error) {
 	return catalog.HistoryPage{}, s.err
 }
 
 func (s publicRepositoryStub) ComparisonRows(context.Context, bson.ObjectID) ([]models.ComparisonRow, error) {
 	return s.rows, s.err
+}
+
+func TestPublicForwardsCatalogAndStoreQueries(t *testing.T) {
+	store := NewMockPublicRepository(t)
+	query := catalog.CatalogQuery{Limit: 10, Q: "filamento", Brand: "Marca", Store: "robocore",
+		Availability: "available", Sort: "best_price"}
+	expected := catalog.ProductPage{Items: []catalog.CatalogProduct{{OfferCount: 2, EligibleOfferCount: 1}}}
+	store.EXPECT().ListProducts(mock.Anything, query).Return(expected, nil).Once()
+	page, err := NewPublic(store).ListProducts(t.Context(), query)
+	require.NoError(t, err)
+	require.Equal(t, expected, page)
+
+	stores := catalog.StorePage{Items: []catalog.StoreSummary{{ID: "robocore", Name: "RoboCore"}}}
+	store.EXPECT().ListStores(mock.Anything, catalog.StoreQuery{Limit: 5}).Return(stores, nil).Once()
+	page2, err := NewPublic(store).ListStores(t.Context(), catalog.StoreQuery{Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, stores, page2)
+}
+
+func TestPublicForwardsHistoryQuery(t *testing.T) {
+	store := NewMockPublicRepository(t)
+	id := bson.NewObjectID().Hex()
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	query := catalog.HistoryQuery{Limit: 25, OfferID: bson.NewObjectID().Hex(), From: &from, To: &to,
+		Store: "robocore", Availability: "available"}
+	expected := catalog.HistoryPage{Items: []catalog.HistoryEntry{}}
+	store.EXPECT().History(mock.Anything, id, query).Return(expected, nil).Once()
+	page, err := NewPublic(store).History(t.Context(), id, query)
+	require.NoError(t, err)
+	require.Equal(t, expected, page)
 }
 
 func TestCompareErrors(t *testing.T) {

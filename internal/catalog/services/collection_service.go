@@ -479,7 +479,7 @@ func (s *CollectionService) Collect(ctx context.Context, rawOfferID, requestID s
 	if source.Scope == "test" {
 		observed, err = parseControlledOffer(source, strings.NewReader(string(body)))
 	} else {
-		observed, err = parseRoboCoreOffer(string(body))
+		observed, err = parseRoboCoreResponse(response.Header.Get("Content-Type"), body)
 	}
 	if err != nil {
 		return fail("source_data_invalid", "source_data_invalid")

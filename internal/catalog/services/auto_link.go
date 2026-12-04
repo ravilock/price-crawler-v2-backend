@@ -117,30 +117,41 @@ func variantPackagingMatch(product productDocument, identity collectedIdentity) 
 
 // autoProduct builds the canonical product for a GTIN that has no match.
 func autoProduct(identity collectedIdentity) (productDocument, bool) {
-	title := catalog.NormalizeText(identity.Title)
-	if title == "" {
-		title = catalog.NormalizeText(identity.Brand + " " + identity.Model)
+	displayTitle := strings.TrimSpace(identity.Title)
+	if displayTitle == "" {
+		displayTitle = strings.TrimSpace(identity.Brand + " " + identity.Model)
 	}
+	title := catalog.NormalizeText(displayTitle)
 	if title == "" {
 		return productDocument{}, false
 	}
 	variant := strings.TrimSpace(identity.Variant)
+	displayVariant := variant
 	if variant == "" {
 		variant = "Standard"
+		displayVariant = catalog.DefaultVariantDisplay
 	}
 	packaging := strings.TrimSpace(identity.Packaging)
+	displayPackaging := packaging
 	unitCount := identity.UnitCount
 	if unitCount < 1 {
 		unitCount = 1
 	}
 	if packaging == "" {
 		packaging = "One unit"
+		displayPackaging = catalog.DefaultPackagingDisplay
 	}
-	return productDocument{
+	product := productDocument{
 		ID: bson.NewObjectID(), Title: title, Brand: strings.TrimSpace(identity.Brand), Model: strings.TrimSpace(identity.Model),
-		GTIN:    strings.TrimSpace(identity.GTIN),
-		Variant: models.Variant{Description: variant}, Packaging: models.Packaging{Description: packaging, UnitCount: unitCount},
-	}, true
+		GTIN:             strings.TrimSpace(identity.GTIN),
+		Variant:          models.Variant{Description: variant},
+		Packaging:        models.Packaging{Description: packaging, UnitCount: unitCount},
+		DisplayTitle:     displayTitle,
+		DisplayVariant:   displayVariant,
+		DisplayPackaging: displayPackaging,
+	}
+	product.Search = catalog.ProductSearchKeys(product.DisplayTitleValue(), product.Brand, product.Model)
+	return product, true
 }
 
 // autoLinkRecord builds the evidence record for an automatic link.

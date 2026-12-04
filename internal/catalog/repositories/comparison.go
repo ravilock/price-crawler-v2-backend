@@ -78,8 +78,8 @@ func (s *PublicStore) ComparisonRows(ctx context.Context, id bson.ObjectID) ([]m
 	result := make([]models.ComparisonRow, 0, len(rows))
 	for _, row := range rows {
 		result = append(result, models.ComparisonRow{
-			ProductID: row.Product.ID.Hex(), Title: row.Product.Title, Brand: row.Product.Brand, Model: row.Product.Model,
-			Variant: row.Product.Variant.Description, Packaging: row.Product.Packaging.Description, UnitCount: row.Product.Packaging.UnitCount,
+			ProductID: row.Product.ID.Hex(), Title: row.Product.DisplayTitleValue(), Brand: row.Product.Brand, Model: row.Product.Model,
+			Variant: row.Product.DisplayVariantValue(), Packaging: row.Product.DisplayPackagingValue(), UnitCount: row.Product.Packaging.UnitCount,
 			OfferID: row.Offer.ID, URL: row.Offer.URL, Store: row.Source.Name, Availability: row.Observation.Availability,
 			CollectedAt: row.Observation.CollectedAt, PriceCents: row.Observation.PriceCents, PaymentCondition: row.Observation.PaymentCondition,
 			OfferImage:    row.Offer.Image,

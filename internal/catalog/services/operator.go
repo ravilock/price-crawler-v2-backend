@@ -325,6 +325,12 @@ func prepareProduct(input catalog.ProductInput) (catalog.ProductRecord, map[stri
 			fields["gtin"] = "format"
 		}
 	}
+	// A manual product already holds user-visible text, so its display values
+	// match its identity values. The search keys fold that text for matching.
+	doc.DisplayTitle = strings.TrimSpace(input.Title)
+	doc.DisplayVariant = strings.TrimSpace(input.Variant.Description)
+	doc.DisplayPackaging = strings.TrimSpace(input.Packaging.Description)
+	doc.Search = catalog.ProductSearchKeys(doc.DisplayTitle, doc.Brand, doc.Model)
 	return doc, fields
 }
 

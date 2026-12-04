@@ -433,7 +433,7 @@ func (s *CollectionService) runOffer(ctx context.Context, job models.CollectionJ
 	if source.Scope == "test" {
 		observed, err = parseControlledOffer(source, strings.NewReader(string(body)))
 	} else {
-		observed, err = parseRoboCoreOffer(string(body))
+		observed, err = parseRoboCoreResponse(response.Header.Get("Content-Type"), body)
 	}
 	if err != nil {
 		requestLog.Duration = time.Since(requestLog.Time)

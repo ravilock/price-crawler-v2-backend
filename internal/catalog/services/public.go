@@ -12,8 +12,9 @@ import (
 )
 
 type PublicRepository interface {
-	ListProducts(context.Context, string, int) (catalog.ProductPage, error)
-	History(context.Context, string, string, int) (catalog.HistoryPage, error)
+	ListProducts(context.Context, catalog.CatalogQuery) (catalog.ProductPage, error)
+	ListStores(context.Context, catalog.StoreQuery) (catalog.StorePage, error)
+	History(context.Context, string, catalog.HistoryQuery) (catalog.HistoryPage, error)
 	ComparisonRows(context.Context, bson.ObjectID) ([]models.ComparisonRow, error)
 }
 
@@ -21,12 +22,16 @@ type Public struct{ repository PublicRepository }
 
 func NewPublic(repository PublicRepository) *Public { return &Public{repository: repository} }
 
-func (s *Public) ListProducts(ctx context.Context, cursor string, limit int) (catalog.ProductPage, error) {
-	return s.repository.ListProducts(ctx, cursor, limit)
+func (s *Public) ListProducts(ctx context.Context, query catalog.CatalogQuery) (catalog.ProductPage, error) {
+	return s.repository.ListProducts(ctx, query)
 }
 
-func (s *Public) History(ctx context.Context, product, cursor string, limit int) (catalog.HistoryPage, error) {
-	return s.repository.History(ctx, product, cursor, limit)
+func (s *Public) ListStores(ctx context.Context, query catalog.StoreQuery) (catalog.StorePage, error) {
+	return s.repository.ListStores(ctx, query)
+}
+
+func (s *Public) History(ctx context.Context, product string, query catalog.HistoryQuery) (catalog.HistoryPage, error) {
+	return s.repository.History(ctx, product, query)
 }
 
 func (s *Public) Compare(ctx context.Context, product string, now time.Time) (catalog.Comparison, error) {

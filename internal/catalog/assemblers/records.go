@@ -9,6 +9,15 @@ func ProductRecord(p models.ProductRecord, image *catalog.ProductImage) catalog.
 	return catalog.Product{ID: p.ID.Hex(), Title: p.Title, Brand: p.Brand, Model: p.Model, Variant: p.Variant, Packaging: p.Packaging, Image: image}
 }
 
+// DisplayProductRecord converts a product for a public read. It uses the
+// user-visible display text and falls back to the identity value when a display
+// value is absent.
+func DisplayProductRecord(p models.ProductRecord, image *catalog.ProductImage) catalog.Product {
+	return catalog.Product{ID: p.ID.Hex(), Title: p.DisplayTitleValue(), Brand: p.Brand, Model: p.Model,
+		Variant:   catalog.Variant{Description: p.DisplayVariantValue()},
+		Packaging: catalog.Packaging{Description: p.DisplayPackagingValue(), UnitCount: p.Packaging.UnitCount}, Image: image}
+}
+
 // ProductImage converts a stored offer image into its public shape.
 func ProductImage(image *models.OfferImage) *catalog.ProductImage {
 	if image == nil {

@@ -2,8 +2,10 @@ package repositories
 
 import (
 	"context"
+	"strings"
 	"time"
 
+	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog/models"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -123,6 +125,10 @@ func (r *Collection) SaveObservation(ctx context.Context, key string, offer bson
 	}
 	if observed.Identity.UnitCount >= 1 {
 		identity["unit_count"] = observed.Identity.UnitCount
+	}
+	if title := strings.TrimSpace(observed.Identity.Title); title != "" {
+		identity["title"] = title
+		identity["title_search"] = catalog.FoldText(title)
 	}
 	signals := bson.A{}
 	for _, signal := range observed.StockSignals {

@@ -1,13 +1,87 @@
 package services
 
 import (
+	"bytes"
 	"errors"
+	"io"
+	"mime"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 )
+
+// maxSourceBytes is the byte limit on one source response body. The API and
+// worker paths read the body with the same limit before decoding.
+const maxSourceBytes = 1 << 20
+
+var errInvalidSourceData = errors.New("invalid source data")
+
+// approvedSourceCharsets lists the labels the decoder translates to UTF-8.
+// Text that is already valid UTF-8 stays unchanged.
+var approvedSourceCharsets = map[string]bool{
+	"utf-8": true, "utf8": true, "us-ascii": true, "ascii": true,
+	"windows-1252": true, "iso-8859-1": true, "latin1": true, "iso-8859-15": true,
+}
+
+// decodeSourceBody converts one response body to UTF-8 text. It preserves valid
+// UTF-8, decodes an approved legacy encoding from the declaration, and treats an
+// undeclared non-UTF-8 body as windows-1252, the HTML default.
+func decodeSourceBody(contentType string, body []byte) (string, error) {
+	if len(body) > maxSourceBytes {
+		return "", errInvalidSourceData
+	}
+	label := declaredCharset(contentType)
+	if label == "" {
+		if utf8.Valid(body) {
+			return string(body), nil
+		}
+		label = "windows-1252"
+	}
+	if !approvedSourceCharsets[label] {
+		// Keep valid UTF-8 when the source declares an unknown label.
+		if utf8.Valid(body) {
+			return string(body), nil
+		}
+		return "", errInvalidSourceData
+	}
+	if label == "utf-8" || label == "utf8" || label == "us-ascii" || label == "ascii" {
+		if utf8.Valid(body) {
+			return string(body), nil
+		}
+		// A wrong declaration; fall back to the HTML default.
+		label = "windows-1252"
+	}
+	reader, err := charset.NewReaderLabel(label, bytes.NewReader(body))
+	if err != nil {
+		return "", errInvalidSourceData
+	}
+	decoded, err := io.ReadAll(io.LimitReader(reader, int64(maxSourceBytes*3)+1))
+	if err != nil {
+		return "", errInvalidSourceData
+	}
+	return string(decoded), nil
+}
+
+func declaredCharset(contentType string) string {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(params["charset"]))
+}
+
+// parseRoboCoreResponse decodes one captured page and reads the RoboCore offer.
+func parseRoboCoreResponse(contentType string, body []byte) (controlledObservation, error) {
+	text, err := decodeSourceBody(contentType, body)
+	if err != nil {
+		return controlledObservation{}, err
+	}
+	return parseRoboCoreOffer(text)
+}
 
 var roboPix = regexp.MustCompile(`(?i)<span[^>]*>R\$</span>([0-9]+)<span class='comma-hidden'>,</span><span class='super_cents'>([0-9]{2})</span>\s*<div class='no_pix'>PIX`)
 
