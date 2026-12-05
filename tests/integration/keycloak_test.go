@@ -36,7 +36,7 @@ type fixtureUser struct {
 	subject, email, password string
 }
 
-func requiredSetting(t *testing.T, suffix string) string {
+func requiredSetting(t testing.TB, suffix string) string {
 	t.Helper()
 	name := "INTEGRATION_TEST_" + suffix
 	value := os.Getenv(name)
@@ -44,7 +44,7 @@ func requiredSetting(t *testing.T, suffix string) string {
 	return value
 }
 
-func loopbackURL(t *testing.T, suffix string) *url.URL {
+func loopbackURL(t testing.TB, suffix string) *url.URL {
 	t.Helper()
 	u, err := url.Parse(requiredSetting(t, suffix))
 	require.Truef(t, err == nil, "INTEGRATION_TEST_%s must be a valid URL", suffix)

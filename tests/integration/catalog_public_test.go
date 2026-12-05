@@ -24,7 +24,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-func catalogAdmin(t *testing.T) *mongo.Database {
+func catalogAdmin(t testing.TB) *mongo.Database {
 	t.Helper()
 	require.True(t, strings.HasPrefix(os.Getenv("COMPOSE_PROJECT_NAME"), "price-crawler-integration-"))
 	uri, err := url.Parse(requiredSetting(t, "MONGO_URI"))
