@@ -3166,7 +3166,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the review, its permitted evidence summary, and any decision.\nIf the collection time is known, the response includes it.\nRequires the manager or admin role.",
+                "description": "Returns the review, its permitted evidence summary, any decision, and an optional bounded observationPreview.\nThe preview gives only the saved identity, collection time, availability, and price. It omits raw evidence.\nIf the collection time is known, the response includes it.\nRequires the manager or admin role.",
                 "produces": [
                     "application/json"
                 ],
@@ -3727,6 +3727,46 @@
                 }
             }
         },
+        "catalog.ObservationIdentity": {
+            "type": "object",
+            "properties": {
+                "brand": {
+                    "type": "string"
+                },
+                "gtin": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "packaging": {
+                    "$ref": "#/definitions/catalog.Packaging"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "variant": {
+                    "$ref": "#/definitions/catalog.Variant"
+                }
+            }
+        },
+        "catalog.ObservationPreview": {
+            "type": "object",
+            "properties": {
+                "availability": {
+                    "type": "string"
+                },
+                "collectedAt": {
+                    "type": "string"
+                },
+                "identity": {
+                    "$ref": "#/definitions/catalog.ObservationIdentity"
+                },
+                "price": {
+                    "$ref": "#/definitions/catalog.Price"
+                }
+            }
+        },
         "catalog.OfferPage": {
             "type": "object",
             "properties": {
@@ -4049,6 +4089,9 @@
                 },
                 "observationId": {
                     "type": "string"
+                },
+                "observationPreview": {
+                    "$ref": "#/definitions/catalog.ObservationPreview"
                 },
                 "offerId": {
                     "type": "string"

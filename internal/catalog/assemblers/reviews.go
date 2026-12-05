@@ -30,3 +30,43 @@ func Review(record models.ReviewRecord) catalog.Review {
 	}
 	return view
 }
+
+// ObservationPreview renders the bounded observation facts for a review
+// detail. It never exposes raw evidence or actor identifiers. A missing
+// identity section is omitted.
+func ObservationPreview(observation models.ReviewObservation) *catalog.ObservationPreview {
+	preview := &catalog.ObservationPreview{
+		Identity:     observationIdentity(observation.IdentityEvidence),
+		Availability: observation.Availability,
+	}
+	if !observation.CollectedAt.IsZero() {
+		collected := observation.CollectedAt.UTC()
+		preview.CollectedAt = &collected
+	}
+	if observation.PriceCents != nil {
+		preview.Price = &catalog.Price{AmountCents: *observation.PriceCents, Currency: "BRL", PaymentCondition: observation.PaymentCondition}
+	}
+	return preview
+}
+
+// observationIdentity renders the saved identity evidence. It returns nil when
+// no identity field is present, so an anomaly review omits an empty object.
+func observationIdentity(evidence models.ReviewObservationIdentity) *catalog.ObservationIdentity {
+	identity := &catalog.ObservationIdentity{
+		Title: evidence.Title,
+		GTIN:  evidence.GTIN,
+		Brand: evidence.Brand,
+		Model: evidence.Model,
+	}
+	if evidence.Variant != "" {
+		identity.Variant = &catalog.Variant{Description: evidence.Variant}
+	}
+	if evidence.Packaging != "" || evidence.UnitCount > 0 {
+		identity.Packaging = &catalog.Packaging{Description: evidence.Packaging, UnitCount: evidence.UnitCount}
+	}
+	if identity.Title == "" && identity.GTIN == "" && identity.Brand == "" && identity.Model == "" &&
+		identity.Variant == nil && identity.Packaging == nil {
+		return nil
+	}
+	return identity
+}

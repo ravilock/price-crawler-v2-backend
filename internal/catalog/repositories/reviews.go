@@ -29,6 +29,21 @@ func (r *Reviews) GetReview(ctx context.Context, id string) (models.ReviewRecord
 	return saved, readError(err)
 }
 
+// ObservationForReview reads the bounded preview facts for one observation.
+// The offer ID must match. The projection reads saved observation fields only
+// and never the raw evidence collection.
+func (r *Reviews) ObservationForReview(ctx context.Context, observationID string, offer bson.ObjectID) (models.ReviewObservation, error) {
+	projection := bson.M{
+		"_id": 1, "collected_at": 1, "availability": 1, "identity_evidence": 1,
+		"price_cents": 1, "payment_condition": 1,
+	}
+	var observation models.ReviewObservation
+	err := r.db.Collection("price_observations").
+		FindOne(ctx, bson.M{"_id": observationID, "offer_id": offer}, options.FindOne().SetProjection(projection)).
+		Decode(&observation)
+	return observation, readError(err)
+}
+
 // CreateReview saves one pending review. A duplicate observation and kind
 // returns the saved review so a redelivery creates no second review.
 func (r *Reviews) CreateReview(ctx context.Context, record models.ReviewRecord) (models.ReviewRecord, bool, error) {

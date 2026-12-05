@@ -58,7 +58,8 @@ func (h ReviewHandler) List(c *echo.Context) error {
 }
 
 // @Summary Read one private review
-// @Description Returns the review, its permitted evidence summary, and any decision.
+// @Description Returns the review, its permitted evidence summary, any decision, and an optional bounded observationPreview.
+// @Description The preview gives only the saved identity, collection time, availability, and price. It omits raw evidence.
 // @Description If the collection time is known, the response includes it.
 // @Description Requires the manager or admin role.
 // @Produce json

@@ -63,6 +63,29 @@ type PendingReview struct {
 	CollectedAt time.Time      `bson:"collected_at,omitempty"`
 }
 
+// ReviewObservation is the bounded observation projection for a review
+// preview. It reads only saved facts and never the raw evidence collection.
+type ReviewObservation struct {
+	ID               string                    `bson:"_id"`
+	CollectedAt      time.Time                 `bson:"collected_at"`
+	Availability     string                    `bson:"availability"`
+	IdentityEvidence ReviewObservationIdentity `bson:"identity_evidence"`
+	PriceCents       *int64                    `bson:"price_cents"`
+	PaymentCondition string                    `bson:"payment_condition"`
+}
+
+// ReviewObservationIdentity is the saved identity evidence a review preview
+// may show. It excludes actor identifiers and raw evidence.
+type ReviewObservationIdentity struct {
+	Title     string `bson:"title,omitempty"`
+	GTIN      string `bson:"gtin,omitempty"`
+	Brand     string `bson:"brand,omitempty"`
+	Model     string `bson:"model,omitempty"`
+	Variant   string `bson:"variant,omitempty"`
+	Packaging string `bson:"packaging,omitempty"`
+	UnitCount int32  `bson:"unit_count,omitempty"`
+}
+
 // ReviewAuditRecord keeps the actor, action, entity, time, and before and
 // after values for one final review decision. It outlives raw evidence.
 type ReviewAuditRecord struct {

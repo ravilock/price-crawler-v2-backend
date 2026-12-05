@@ -77,6 +77,43 @@ func TestLiveProfileAuthorization(t *testing.T) {
 	})
 }
 
+func TestLiveOperationsReviewAuthorization(t *testing.T) {
+	kc := newKeycloakFixture(t)
+	endpoint := loopbackURL(t, "API_URL").JoinPath("api", "v1", "operations", "catalog", "reviews").String()
+	roles := kc.appRoles(t)
+
+	anonymous, err := http.NewRequestWithContext(t.Context(), http.MethodGet, endpoint, nil)
+	require.NoError(t, err)
+	anonymousResponse, err := kc.client.Do(anonymous)
+	require.NoError(t, err)
+	_ = anonymousResponse.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, anonymousResponse.StatusCode)
+	require.Equal(t, "Bearer", anonymousResponse.Header.Get("WWW-Authenticate"))
+
+	for _, tc := range []struct {
+		role   string
+		status int
+	}{
+		{role: "end_user", status: http.StatusForbidden},
+		{role: "entrepreneur", status: http.StatusForbidden},
+		{role: "manager", status: http.StatusOK},
+		{role: "admin", status: http.StatusOK},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			user := kc.provisionUser(t)
+			roles.assignOnly(t, user, tc.role)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, endpoint, nil)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+kc.signIn(t, user))
+			resp, err := kc.client.Do(req)
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+			require.Equal(t, tc.status, resp.StatusCode)
+			require.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+		})
+	}
+}
+
 type appRoleFixture struct {
 	kc                  keycloakFixture
 	token               string

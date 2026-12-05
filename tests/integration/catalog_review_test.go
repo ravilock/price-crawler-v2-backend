@@ -371,6 +371,66 @@ func TestReviewLowestPriceTies(t *testing.T) {
 	require.ElementsMatch(t, []string{first.Hex(), second.Hex()}, comparison.BestOfferIDs)
 }
 
+func TestReviewObservationPreview(t *testing.T) {
+	t.Parallel()
+	stack := newReviewStack(t, "review-preview")
+	product := stack.insertProduct(t, "blue", "single", 1, "00012345600012")
+	offer := stack.insertOffer(t, &product)
+	collected := stack.now()
+	observationID := "30000000-0000-4000-8000-000000000030"
+	_, err := stack.db.Collection("price_observations").InsertOne(t.Context(), bson.M{
+		"_id": observationID, "offer_id": offer, "collected_at": collected, "adapter_version": "test",
+		"identity_evidence": bson.M{
+			"title": "Filamento PLA", "brand": "Marca", "model": "PLA-1KG", "gtin": "00012345600012",
+			"variant": "blue", "packaging": "single", "unit_count": int32(1),
+		},
+		"stock_evidence": bson.M{"signals": bson.A{"available"}}, "availability": "available",
+		"price_cents": int64(7990), "payment_condition": "pix",
+	})
+	require.NoError(t, err)
+	reviewID := stack.ensure(t, offer, observationID, catalog.ReviewKindIdentity, "review", collected, nil)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(_ context.Context, token string) (identity.Claims, error) {
+		roles := []string{"end_user"}
+		if token == "manager" {
+			roles = []string{"manager"}
+		}
+		return identity.Claims{Subject: token, Name: token, Email: token + "@example.com", Roles: roles}, nil
+	}
+	server := httpapi.New(nil, logger)
+	httpapi.RegisterOperatorReviews(server, stack.service, verify, collectionProfile{ID: stack.actor}, logger)
+	path := "/api/v1/operations/catalog/reviews/" + reviewID
+
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	request.Header.Set("Authorization", "Bearer manager")
+	recorder := httptest.NewRecorder()
+	server.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	body := recorder.Body.String()
+	require.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
+	require.Contains(t, body, `"observationPreview"`)
+	require.Contains(t, body, `"title":"Filamento PLA"`)
+	require.Contains(t, body, `"brand":"Marca"`)
+	require.Contains(t, body, `"model":"PLA-1KG"`)
+	require.Contains(t, body, `"gtin":"00012345600012"`)
+	require.Contains(t, body, `"amountCents":7990`)
+	require.Contains(t, body, `"paymentCondition":"pix"`)
+	require.Contains(t, body, `"availability":"available"`)
+	require.NotContains(t, body, "private-")
+	require.NotContains(t, body, "evidence")
+
+	// An incomplete review with no saved observation stays accessible.
+	_, err = stack.db.Collection("price_observations").DeleteOne(t.Context(), bson.M{"_id": observationID})
+	require.NoError(t, err)
+	missing := httptest.NewRequest(http.MethodGet, path, nil)
+	missing.Header.Set("Authorization", "Bearer manager")
+	missingResponse := httptest.NewRecorder()
+	server.ServeHTTP(missingResponse, missing)
+	require.Equal(t, http.StatusOK, missingResponse.Code, missingResponse.Body.String())
+	require.NotContains(t, missingResponse.Body.String(), "observationPreview")
+}
+
 func TestReviewHTTPContractAndRoles(t *testing.T) {
 	t.Parallel()
 	stack := newReviewStack(t, "review-http")

@@ -16,6 +16,7 @@ import (
 // reviewStore is the durable review store the review service owns.
 type reviewStore interface {
 	GetReview(context.Context, string) (models.ReviewRecord, error)
+	ObservationForReview(context.Context, string, bson.ObjectID) (models.ReviewObservation, error)
 	CreateReview(context.Context, models.ReviewRecord) (models.ReviewRecord, bool, error)
 	FinalizeReview(context.Context, string, bson.M) (bool, error)
 	SaveReviewAudit(context.Context, models.ReviewAuditRecord) error
@@ -75,7 +76,9 @@ func (s *ReviewService) ListReviews(ctx context.Context, kind, status, domain, c
 	return page, nil
 }
 
-// GetReview reads one private review.
+// GetReview reads one private review. It adds the bounded observation preview
+// when the saved observation exists. A missing observation keeps the review
+// accessible without a preview. A storage error returns the normal error.
 func (s *ReviewService) GetReview(ctx context.Context, id string) (catalog.Review, error) {
 	if !observationID.MatchString(id) {
 		return catalog.Review{}, catalog.ErrInvalidInput
@@ -87,7 +90,16 @@ func (s *ReviewService) GetReview(ctx context.Context, id string) (catalog.Revie
 		}
 		return catalog.Review{}, err
 	}
-	return assemblers.Review(record), nil
+	view := assemblers.Review(record)
+	observation, err := s.reviews.ObservationForReview(ctx, record.ObservationID, record.OfferID)
+	if err != nil {
+		if !errors.Is(err, models.ErrRecordMissing) {
+			return catalog.Review{}, err
+		}
+		return view, nil
+	}
+	view.ObservationPreview = assemblers.ObservationPreview(observation)
+	return view, nil
 }
 
 // EnsureReview saves one pending review for a saved observation. A redelivery

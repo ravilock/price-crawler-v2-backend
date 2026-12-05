@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ravilock/price-crawler-v2-backend/internal/catalog"
 	"github.com/ravilock/price-crawler-v2-backend/internal/identity"
@@ -328,6 +329,78 @@ func (s reviewStub) GetReview(context.Context, string) (catalog.Review, error) {
 }
 func (s reviewStub) DecideReview(context.Context, bson.ObjectID, string, catalog.ReviewDecisionInput) (catalog.Review, error) {
 	return catalog.Review{}, s.err
+}
+
+type reviewPreviewStub struct {
+	review catalog.Review
+	err    error
+}
+
+func (s reviewPreviewStub) ListReviews(context.Context, string, string, string, string, int) (catalog.ReviewPage, error) {
+	return catalog.ReviewPage{Items: []catalog.Review{}}, s.err
+}
+func (s reviewPreviewStub) GetReview(context.Context, string) (catalog.Review, error) {
+	return s.review, s.err
+}
+func (s reviewPreviewStub) DecideReview(context.Context, bson.ObjectID, string, catalog.ReviewDecisionInput) (catalog.Review, error) {
+	return catalog.Review{}, s.err
+}
+
+func TestReviewDetailObservationPreview(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(_ context.Context, token string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{token}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	collected := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	review := catalog.Review{
+		ID: "00000000-0000-4000-8000-000000000001", Kind: catalog.ReviewKindIdentity,
+		OfferID: "0123456789abcdef01234567", Status: catalog.ReviewStatusPending, Reason: "review",
+		ObservationPreview: &catalog.ObservationPreview{
+			Identity:     &catalog.ObservationIdentity{Title: "Filamento", Brand: "Marca", Model: "PLA-1KG"},
+			CollectedAt:  &collected,
+			Availability: "available",
+			Price:        &catalog.Price{AmountCents: 7990, Currency: "BRL", PaymentCondition: "pix"},
+		},
+	}
+	server := New(nil, logger)
+	RegisterOperatorReviews(server, reviewPreviewStub{review: review}, verify, profiles, logger)
+	path := "/api/v1/operations/catalog/reviews/" + review.ID
+
+	for _, tc := range []struct {
+		name   string
+		token  string
+		status int
+	}{
+		{"anonymous", "", http.StatusUnauthorized},
+		{"consumer", "end_user", http.StatusForbidden},
+		{"entrepreneur", "entrepreneur", http.StatusForbidden},
+		{"manager", "manager", http.StatusOK},
+		{"admin", "admin", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			require.Equal(t, tc.status, rec.Code, rec.Body.String())
+			require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		})
+	}
+
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("Authorization", "Bearer manager")
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"observationPreview"`)
+	require.Contains(t, rec.Body.String(), `"brand":"Marca"`)
+	require.Contains(t, rec.Body.String(), `"amountCents":7990`)
+	require.NotContains(t, rec.Body.String(), "evidence")
 }
 
 func TestOperatorReadRoutesAndRoles(t *testing.T) {

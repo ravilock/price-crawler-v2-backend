@@ -16,6 +16,42 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
+func TestCatalogOperatorRoleAuthorization(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	server := New(nil, logger)
+	verify := func(_ context.Context, token string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{token}}, nil
+	}
+	profiles := profileStoreFunc(func(_ context.Context, subject, _, _ string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server.GET("/test/operations", func(c *echo.Context) error {
+		return c.NoContent(http.StatusOK)
+	}, identity.AuthenticateToken(verify), identity.AuthorizeCatalogProfile(profiles, logger))
+
+	for _, tc := range []struct {
+		name   string
+		token  string
+		status int
+	}{
+		{name: "visitor", status: http.StatusUnauthorized},
+		{name: "consumer", token: "end_user", status: http.StatusForbidden},
+		{name: "entrepreneur", token: "entrepreneur", status: http.StatusForbidden},
+		{name: "manager", token: "manager", status: http.StatusOK},
+		{name: "admin", token: "admin", status: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/test/operations", nil)
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			require.Equal(t, tc.status, rec.Code)
+		})
+	}
+}
+
 func TestEntrepreneurAuthorization(t *testing.T) {
 	firstOwner, secondOwner := bson.NewObjectID(), bson.NewObjectID()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
