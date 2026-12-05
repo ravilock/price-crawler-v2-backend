@@ -206,6 +206,57 @@ func TestOperatorProductsAuthorization(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), `"brand"`)
 }
 
+func TestProductCreateAcceptsValidBody(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(context.Context, string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{"manager"}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server := New(nil, logger)
+	RegisterOperatorProducts(server, operatorProductStub{}, verify, profiles, logger)
+	body := `{"title":"Cristal K9 para Gravação","brand":"Creality","model":"Cristal K9","gtin":"6977905743803","variant":{"description":"Cubo"},"packaging":{"description":"Kit","unitCount":4}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/operations/catalog/products/0123456789abcdef01234567", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer manager")
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+}
+
+func TestProductCreateFieldErrors(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verify := func(context.Context, string) (identity.Claims, error) {
+		return identity.Claims{Subject: "subject", Name: "name", Email: "email", Roles: []string{"manager"}}, nil
+	}
+	profiles := profileStoreFunc(func(context.Context, string, string, string) (profile.Profile, error) {
+		return profile.Profile{ID: bson.NewObjectID()}, nil
+	})
+	server := New(nil, logger)
+	RegisterOperatorProducts(server, operatorProductStub{}, verify, profiles, logger)
+	for _, tc := range []struct {
+		name  string
+		body  string
+		field string
+	}{
+		{"title type", `{"title":42}`, "title"},
+		{"brand null", `{"brand":null}`, "brand"},
+		{"variant type", `{"variant":{"description":42}}`, "variant.description"},
+		{"malformed", `{`, "body"},
+		{"unknown field", `{"colour":"red"}`, "body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/operations/catalog/products/0123456789abcdef01234567", strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer manager")
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), `"fieldErrors"`)
+			require.Contains(t, rec.Body.String(), `"`+tc.field+`"`)
+		})
+	}
+}
+
 func TestLinkErrorDoesNotExposeStorageDetails(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	verify := func(context.Context, string) (identity.Claims, error) {
