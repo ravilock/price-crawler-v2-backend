@@ -25,6 +25,9 @@ type Review struct {
 	ID                 string              `json:"id"`
 	Kind               string              `json:"kind"`
 	OfferID            string              `json:"offerId"`
+	OfferURL           string              `json:"offerUrl,omitempty"`
+	StoreName          string              `json:"storeName,omitempty"`
+	ObservedTitle      string              `json:"observedTitle,omitempty"`
 	Status             string              `json:"status"`
 	Reason             string              `json:"reason"`
 	ProductID          string              `json:"productId,omitempty"`

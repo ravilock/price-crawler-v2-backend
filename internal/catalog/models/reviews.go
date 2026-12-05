@@ -56,6 +56,14 @@ type ReviewRecord struct {
 	Pending *PendingReview `bson:"pending,omitempty"`
 }
 
+// ReviewWithContext combines a review with optional operator display fields.
+type ReviewWithContext struct {
+	ReviewRecord  `bson:",inline"`
+	OfferURL      string `bson:"offer_url,omitempty"`
+	StoreName     string `bson:"store_name,omitempty"`
+	ObservedTitle string `bson:"observed_title,omitempty"`
+}
+
 // PendingReview is the immutable snapshot of a review at creation.
 type PendingReview struct {
 	Reason      string         `bson:"reason"`

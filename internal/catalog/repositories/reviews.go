@@ -29,6 +29,55 @@ func (r *Reviews) GetReview(ctx context.Context, id string) (models.ReviewRecord
 	return saved, readError(err)
 }
 
+// GetReviewWithContext reads a review and its optional display context.
+func (r *Reviews) GetReviewWithContext(ctx context.Context, id string) (models.ReviewWithContext, error) {
+	pipeline := mongo.Pipeline{{{Key: "$match", Value: bson.M{"_id": id}}}}
+	pipeline = append(pipeline, reviewContextStages(false)...)
+	rows, err := r.collection().Aggregate(ctx, pipeline)
+	if err != nil {
+		return models.ReviewWithContext{}, err
+	}
+	defer func() { _ = rows.Close(ctx) }()
+	if !rows.Next(ctx) {
+		if err := rows.Err(); err != nil {
+			return models.ReviewWithContext{}, err
+		}
+		return models.ReviewWithContext{}, models.ErrRecordMissing
+	}
+	var result models.ReviewWithContext
+	if err := rows.Decode(&result); err != nil {
+		return models.ReviewWithContext{}, err
+	}
+	return result, nil
+}
+
+func reviewContextStages(offerJoined bool) mongo.Pipeline {
+	var pipeline mongo.Pipeline
+	if !offerJoined {
+		pipeline = append(pipeline, reviewOfferLookup())
+	}
+	return append(pipeline,
+		bson.D{{Key: "$lookup", Value: bson.M{"from": "catalog_sources", "localField": "review_offer.source_id", "foreignField": "_id", "as": "context_source"}}},
+		bson.D{{Key: "$lookup", Value: bson.M{"from": "price_observations", "localField": "observation_id", "foreignField": "_id", "let": bson.M{"offer": "$offer_id"}, "pipeline": mongo.Pipeline{
+			{{Key: "$match", Value: bson.M{"$expr": bson.M{"$eq": bson.A{"$offer_id", "$$offer"}}}}},
+			{{Key: "$project", Value: bson.M{"identity_evidence.title": 1}}},
+		}, "as": "context_observation"}}},
+		bson.D{{Key: "$set", Value: bson.M{
+			"offer_url":      bson.M{"$first": "$review_offer.normalized_url"},
+			"store_name":     bson.M{"$first": "$context_source.store_name"},
+			"observed_title": bson.M{"$first": "$context_observation.identity_evidence.title"},
+		}}},
+		bson.D{{Key: "$unset", Value: bson.A{"review_offer", "review_source_doc", "context_source", "context_observation"}}},
+	)
+}
+
+func reviewOfferLookup() bson.D {
+	return bson.D{{Key: "$lookup", Value: bson.M{
+		"from": "catalog_offers", "localField": "offer_id", "foreignField": "_id", "as": "review_offer",
+		"pipeline": mongo.Pipeline{{{Key: "$project", Value: bson.M{"normalized_url": 1, "source_id": 1}}}},
+	}}}
+}
+
 // ObservationForReview reads the bounded preview facts for one observation.
 // The offer ID must match. The projection reads saved observation fields only
 // and never the raw evidence collection.
@@ -84,7 +133,7 @@ func (r *Reviews) SaveReviewAudit(ctx context.Context, record models.ReviewAudit
 
 // ListReviews returns one page of reviews ordered by creation time and ID with
 // the opaque cursor for the next page. Domain filters by source host.
-func (r *Reviews) ListReviews(ctx context.Context, kind, status, domain, cursor string, limit int) ([]models.ReviewRecord, *string, error) {
+func (r *Reviews) ListReviews(ctx context.Context, kind, status, domain, cursor string, limit int) ([]models.ReviewWithContext, *string, error) {
 	if limit < 1 || limit > 100 {
 		return nil, nil, catalog.ErrInvalidInput
 	}
@@ -109,7 +158,7 @@ func (r *Reviews) ListReviews(ctx context.Context, kind, status, domain, cursor 
 	pipeline := mongo.Pipeline{{{Key: "$match", Value: filter}}}
 	if domain != "" {
 		pipeline = append(pipeline,
-			bson.D{{Key: "$lookup", Value: bson.M{"from": "catalog_offers", "localField": "offer_id", "foreignField": "_id", "as": "review_offer"}}},
+			reviewOfferLookup(),
 			bson.D{{Key: "$addFields", Value: bson.M{"review_source": bson.M{"$first": "$review_offer.source_id"}}}},
 			bson.D{{Key: "$lookup", Value: bson.M{"from": "catalog_sources", "localField": "review_source", "foreignField": "_id", "as": "review_source_doc"}}},
 			bson.D{{Key: "$match", Value: bson.M{"review_source_doc.host": strings.ToLower(strings.TrimSpace(domain))}}},
@@ -119,12 +168,13 @@ func (r *Reviews) ListReviews(ctx context.Context, kind, status, domain, cursor 
 		bson.D{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}}},
 		bson.D{{Key: "$limit", Value: int64(limit + 1)}},
 	)
+	pipeline = append(pipeline, reviewContextStages(domain != "")...)
 	rows, err := r.collection().Aggregate(ctx, pipeline)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = rows.Close(ctx) }()
-	var saved []models.ReviewRecord
+	var saved []models.ReviewWithContext
 	if err := rows.All(ctx, &saved); err != nil {
 		return nil, nil, err
 	}

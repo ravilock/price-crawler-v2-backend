@@ -49,6 +49,10 @@ type previewStore struct {
 	observationErr error
 }
 
+func (s *previewStore) GetReviewWithContext(context.Context, string) (models.ReviewWithContext, error) {
+	return models.ReviewWithContext{ReviewRecord: s.record}, nil
+}
+
 func (s *previewStore) GetReview(context.Context, string) (models.ReviewRecord, error) {
 	return s.record, s.getErr
 }

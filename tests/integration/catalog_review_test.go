@@ -417,6 +417,9 @@ func TestReviewObservationPreview(t *testing.T) {
 	require.Contains(t, body, `"amountCents":7990`)
 	require.Contains(t, body, `"paymentCondition":"pix"`)
 	require.Contains(t, body, `"availability":"available"`)
+	require.Contains(t, body, `"storeName":"Review"`)
+	require.Contains(t, body, `"offerUrl":"https://review.test/`)
+	require.Contains(t, body, `"observedTitle":"Filamento PLA"`)
 	require.NotContains(t, body, "private-")
 	require.NotContains(t, body, "evidence")
 
@@ -429,6 +432,55 @@ func TestReviewObservationPreview(t *testing.T) {
 	server.ServeHTTP(missingResponse, missing)
 	require.Equal(t, http.StatusOK, missingResponse.Code, missingResponse.Body.String())
 	require.NotContains(t, missingResponse.Body.String(), "observationPreview")
+}
+
+func TestReviewListContextAndPagination(t *testing.T) {
+	t.Parallel()
+	stack := newReviewStack(t, "review-list-context")
+	first := stack.insertOffer(t, nil)
+	second := stack.insertOffer(t, nil)
+	now := stack.now()
+	obs1 := "30000000-0000-4000-8000-000000000041"
+	obs2 := "30000000-0000-4000-8000-000000000042"
+	stack.insertObservation(t, obs1, first, now, "available", 10000)
+	stack.insertObservation(t, obs2, second, now, "available", 10000)
+	_, err := stack.db.Collection("price_observations").UpdateOne(t.Context(), bson.M{"_id": obs1}, bson.M{"$set": bson.M{"identity_evidence.title": "Item observado"}})
+	require.NoError(t, err)
+	stack.ensure(t, first, obs1, catalog.ReviewKindIdentity, "review", now, nil)
+	stack.ensure(t, second, obs2, catalog.ReviewKindAnomaly, "review", now, nil)
+
+	page, err := stack.service.ListReviews(t.Context(), "", "pending", stack.sourceID+".test", "", 1)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	require.NotNil(t, page.NextCursor)
+	next, err := stack.service.ListReviews(t.Context(), "", "pending", stack.sourceID+".test", *page.NextCursor, 1)
+	require.NoError(t, err)
+	require.Len(t, next.Items, 1)
+	require.Nil(t, next.NextCursor)
+	require.NotEqual(t, page.Items[0].ID, next.Items[0].ID)
+	items := append(page.Items, next.Items...)
+	for _, item := range items {
+		require.Equal(t, "Review", item.StoreName)
+		require.Equal(t, "https://review.test/"+item.OfferID, item.OfferURL)
+		if item.Kind == catalog.ReviewKindIdentity {
+			require.Equal(t, "Item observado", item.ObservedTitle)
+		}
+	}
+
+	_, err = stack.db.Collection("catalog_offers").DeleteOne(t.Context(), bson.M{"_id": first})
+	require.NoError(t, err)
+	list, err := stack.service.ListReviews(t.Context(), "identity", "pending", "", "", 100)
+	require.NoError(t, err)
+	var found bool
+	for _, item := range list.Items {
+		if item.OfferID == first.Hex() {
+			found = true
+			require.Empty(t, item.OfferURL)
+			require.Empty(t, item.StoreName)
+			require.Equal(t, "Item observado", item.ObservedTitle)
+		}
+	}
+	require.True(t, found)
 }
 
 func TestReviewHTTPContractAndRoles(t *testing.T) {

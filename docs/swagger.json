@@ -4093,7 +4093,13 @@
                 "observationPreview": {
                     "$ref": "#/definitions/catalog.ObservationPreview"
                 },
+                "observedTitle": {
+                    "type": "string"
+                },
                 "offerId": {
+                    "type": "string"
+                },
+                "offerUrl": {
                     "type": "string"
                 },
                 "productId": {
@@ -4106,6 +4112,9 @@
                     "type": "string"
                 },
                 "status": {
+                    "type": "string"
+                },
+                "storeName": {
                     "type": "string"
                 }
             }

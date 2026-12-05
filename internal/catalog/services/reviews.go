@@ -16,11 +16,12 @@ import (
 // reviewStore is the durable review store the review service owns.
 type reviewStore interface {
 	GetReview(context.Context, string) (models.ReviewRecord, error)
+	GetReviewWithContext(context.Context, string) (models.ReviewWithContext, error)
 	ObservationForReview(context.Context, string, bson.ObjectID) (models.ReviewObservation, error)
 	CreateReview(context.Context, models.ReviewRecord) (models.ReviewRecord, bool, error)
 	FinalizeReview(context.Context, string, bson.M) (bool, error)
 	SaveReviewAudit(context.Context, models.ReviewAuditRecord) error
-	ListReviews(context.Context, string, string, string, string, int) ([]models.ReviewRecord, *string, error)
+	ListReviews(context.Context, string, string, string, string, int) ([]models.ReviewWithContext, *string, error)
 	LatestPublishedAt(context.Context, bson.ObjectID) (time.Time, bool, error)
 	Observation(context.Context, string, bson.ObjectID) (models.PublicationObservation, error)
 	PriorPrices(context.Context, bson.ObjectID, time.Time) ([]int64, error)
@@ -70,10 +71,18 @@ func (s *ReviewService) ListReviews(ctx context.Context, kind, status, domain, c
 	}
 	page := catalog.ReviewPage{Items: []catalog.Review{}}
 	for _, record := range records {
-		page.Items = append(page.Items, assemblers.Review(record))
+		page.Items = append(page.Items, reviewWithContext(record))
 	}
 	page.NextCursor = next
 	return page, nil
+}
+
+func reviewWithContext(record models.ReviewWithContext) catalog.Review {
+	view := assemblers.Review(record.ReviewRecord)
+	view.OfferURL = record.OfferURL
+	view.StoreName = record.StoreName
+	view.ObservedTitle = record.ObservedTitle
+	return view
 }
 
 // GetReview reads one private review. It adds the bounded observation preview
@@ -83,14 +92,14 @@ func (s *ReviewService) GetReview(ctx context.Context, id string) (catalog.Revie
 	if !observationID.MatchString(id) {
 		return catalog.Review{}, catalog.ErrInvalidInput
 	}
-	record, err := s.reviews.GetReview(ctx, id)
+	record, err := s.reviews.GetReviewWithContext(ctx, id)
 	if err != nil {
 		if errors.Is(err, models.ErrRecordMissing) {
 			return catalog.Review{}, catalog.ErrNotFound
 		}
 		return catalog.Review{}, err
 	}
-	view := assemblers.Review(record)
+	view := reviewWithContext(record)
 	observation, err := s.reviews.ObservationForReview(ctx, record.ObservationID, record.OfferID)
 	if err != nil {
 		if !errors.Is(err, models.ErrRecordMissing) {
