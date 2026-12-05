@@ -215,7 +215,7 @@ func productMatch(query catalog.CatalogQuery) bson.D {
 		}}})
 	}
 	if foldedBrand != "" {
-		conditions = append(conditions, bson.D{{Key: "search.brand", Value: foldedBrand}})
+		conditions = append(conditions, bson.D{{Key: "search.brand", Value: bson.D{{Key: "$regex", Value: catalog.LiteralPattern(foldedBrand)}}}})
 	}
 	return bson.D{{Key: "$and", Value: conditions}}
 }

@@ -50,7 +50,12 @@ func TestProductMatchBuildsSearchPredicate(t *testing.T) {
 
 	both := productMatch(catalog.CatalogQuery{Q: "pla", Brand: "Marca"})
 	require.Len(t, dget(t, both, "$and").(bson.A), 2)
-	require.Equal(t, "marca", dget(t, dget(t, both, "$and").(bson.A)[1].(bson.D), "search.brand"))
+	brand := dget(t, dget(t, both, "$and").(bson.A)[1].(bson.D), "search.brand").(bson.D)
+	require.Equal(t, "marca", dget(t, brand, "$regex"))
+
+	literal := productMatch(catalog.CatalogQuery{Brand: "CrÉa.*"})
+	brand = dget(t, dget(t, literal, "$and").(bson.A)[0].(bson.D), "search.brand").(bson.D)
+	require.Equal(t, `crea\.\*`, dget(t, brand, "$regex"))
 }
 
 func TestMatchedAndEligibleExpressions(t *testing.T) {

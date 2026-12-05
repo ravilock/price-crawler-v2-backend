@@ -27,7 +27,7 @@ func NewPublic(store PublicCatalog) *PublicHandler { return &PublicHandler{store
 // @Description Anonymous access does not use a profile lookup or Keycloak.
 // @Produce json
 // @Param q query string false "Case- and accent-insensitive title, brand, model, or full GTIN"
-// @Param brand query string false "Exact normalized brand"
+// @Param brand query string false "Case- and accent-insensitive literal brand substring"
 // @Param store query string false "Store ID from /catalog/stores"
 // @Param availability query string false "available, unavailable, or unknown"
 // @Param sort query string false "title (default) or best_price"

@@ -309,6 +309,13 @@ func TestPublicCatalogSearchAndFilters(t *testing.T) {
 	getJSON(&byBrand, "/products?brand=zzsprint7marca", 200)
 	require.Len(t, byBrand.Items, 1)
 	require.Equal(t, accent.Hex(), byBrand.Items[0].ID)
+	var byPartialBrand catalog.ProductPage
+	getJSON(&byPartialBrand, "/products?brand=SPRINT7MAR", 200)
+	require.Len(t, byPartialBrand.Items, 1)
+	require.Equal(t, accent.Hex(), byPartialBrand.Items[0].ID)
+	var literalBrand catalog.ProductPage
+	getJSON(&literalBrand, "/products?brand=zzsprint7.%2A", 200)
+	require.Empty(t, literalBrand.Items)
 	var noBrand catalog.ProductPage
 	getJSON(&noBrand, "/products?brand=otherbrand", 200)
 	require.Empty(t, noBrand.Items)

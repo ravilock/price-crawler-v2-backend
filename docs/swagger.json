@@ -23,7 +23,7 @@
                     },
                     {
                         "type": "string",
-                        "description": "Exact normalized brand",
+                        "description": "Case- and accent-insensitive literal brand substring",
                         "name": "brand",
                         "in": "query"
                     },
